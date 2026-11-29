@@ -96,7 +96,11 @@ import com.example.R
 import com.example.data.DopamineEngine
 import com.example.data.SoundscapeType
 import com.example.data.StrictnessMode
+import com.example.data.StudyQuoteLibrary
 import com.example.ui.MonolithUiState
+import com.example.ui.components.AmbientEnvironmentBackdrop
+import com.example.ui.components.DeskModeQuoteWhisper
+import com.example.ui.components.FocusQuoteAnchorCard
 import com.example.ui.components.LockedCallSheet
 import com.example.ui.components.UnlockChallengeDialog
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -120,6 +124,7 @@ fun LockVaultScreen(
     onSelectSoundscape: (SoundscapeType) -> Unit,
     onUpdateSoundscapeGain: (Float) -> Unit,
     onDialNumber: (String) -> Unit,
+    onRefreshQuote: () -> Unit,
     onVerifyPartnerPin: (String) -> Boolean,
     onEmergencyUnlock: () -> Unit
 ) {
@@ -152,34 +157,52 @@ fun LockVaultScreen(
         }
     }
 
+    val activeEnvironment = if (uiState.ambientNoiseEnabled) {
+        uiState.activeSoundscape
+    } else {
+        SoundscapeType.OFF
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Subtle architectural desk-lamp backdrop
+        // Subtle architectural desk-lamp backdrop (softened further when ambient animation is active)
         Image(
             painter = painterResource(id = R.drawable.img_vault_backdrop_1795977728080),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(if (uiState.isDeskDimMode) 0.18f else 0.52f)
+                .alpha(
+                    when {
+                        uiState.isDeskDimMode -> 0.14f
+                        activeEnvironment != SoundscapeType.OFF -> 0.24f
+                        else -> 0.50f
+                    }
+                )
         )
 
-        // Dark readability scrim
+        // Dark readability scrim tinted to active ambient canvas
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = if (uiState.isDeskDimMode) 0.78f else 0.32f),
-                            Color.Black.copy(alpha = if (uiState.isDeskDimMode) 0.88f else 0.58f),
-                            Color.Black.copy(alpha = 0.88f)
+                            MaterialTheme.colorScheme.background.copy(alpha = if (uiState.isDeskDimMode) 0.80f else 0.42f),
+                            MaterialTheme.colorScheme.background.copy(alpha = if (uiState.isDeskDimMode) 0.88f else 0.66f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.90f)
                         )
                     )
                 )
+        )
+
+        // Animated ambient background pattern (Raindrops / Swaying Forest & Fireflies / Studio Waves)
+        AmbientEnvironmentBackdrop(
+            environment = activeEnvironment,
+            intensity = if (uiState.isDeskDimMode) 0.30f else 1.0f
         )
 
         Column(
@@ -429,7 +452,19 @@ fun LockVaultScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            val sessionQuote = remember(
+                activeLock.focusQuoteText,
+                activeLock.focusQuoteAuthor,
+                activeLock.focusQuoteTag
+            ) {
+                StudyQuoteLibrary.resolveForSession(
+                    quoteText = activeLock.focusQuoteText,
+                    quoteAuthor = activeLock.focusQuoteAuthor,
+                    quoteTag = activeLock.focusQuoteTag
+                )
+            }
 
             if (uiState.isDeskDimMode) {
                 // Ultra-clean Desk Clock quick controls
@@ -441,8 +476,11 @@ fun LockVaultScreen(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(28.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
+
+                DeskModeQuoteWhisper(quote = sessionQuote)
+                Spacer(modifier = Modifier.height(24.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -520,6 +558,13 @@ fun LockVaultScreen(
                     }
                 }
             } else {
+                // Motivational Study Quote Anchor
+                FocusQuoteAnchorCard(
+                    quote = sessionQuote,
+                    onRefreshQuote = onRefreshQuote
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+
                 // Active Study Intention & Micro-Checklist
                 if (activeLock.intention.isNotBlank() || activeLock.tasks.isNotEmpty()) {
                     Surface(

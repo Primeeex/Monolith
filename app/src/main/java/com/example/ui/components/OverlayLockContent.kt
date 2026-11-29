@@ -93,6 +93,7 @@ import com.example.data.ActiveLockSnapshot
 import com.example.data.NowPlayingInfo
 import com.example.data.SoundscapeType
 import com.example.data.StrictnessMode
+import com.example.data.StudyQuoteLibrary
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -123,6 +124,7 @@ fun OverlayLockScreenContent(
     onChangeAmbientVolume: (Float) -> Unit,
     onOpenPhoneDialer: () -> Unit,
     onRestoreFullOverlay: () -> Unit,
+    onRefreshQuote: () -> Unit,
     onVerifyPartnerPin: (String) -> Boolean,
     onConfirmEmergencyEndStudy: () -> Unit
 ) {
@@ -151,6 +153,12 @@ fun OverlayLockScreenContent(
         }
     }
 
+    val activeEnvironment = if (state.ambientNoiseEnabled) {
+        state.activeSoundscape
+    } else {
+        SoundscapeType.OFF
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -162,7 +170,7 @@ fun OverlayLockScreenContent(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(0.50f)
+                .alpha(if (activeEnvironment != SoundscapeType.OFF) 0.24f else 0.48f)
         )
         Box(
             modifier = Modifier
@@ -170,12 +178,16 @@ fun OverlayLockScreenContent(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.42f),
-                            Color.Black.copy(alpha = 0.65f),
-                            Color.Black.copy(alpha = 0.90f)
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.46f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.70f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.92f)
                         )
                     )
                 )
+        )
+        AmbientEnvironmentBackdrop(
+            environment = activeEnvironment,
+            intensity = 1.0f
         )
 
         Column(
@@ -333,6 +345,24 @@ fun OverlayLockScreenContent(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            // Motivational Study Quote Anchor
+            val overlayQuote = remember(
+                state.snapshot.focusQuoteText,
+                state.snapshot.focusQuoteAuthor,
+                state.snapshot.focusQuoteTag
+            ) {
+                StudyQuoteLibrary.resolveForSession(
+                    quoteText = state.snapshot.focusQuoteText,
+                    quoteAuthor = state.snapshot.focusQuoteAuthor,
+                    quoteTag = state.snapshot.focusQuoteTag
+                )
+            }
+            FocusQuoteAnchorCard(
+                quote = overlayQuote,
+                onRefreshQuote = onRefreshQuote,
+                compact = true
+            )
 
             // Background Ambient Noise Player Card (White Noise / Rain / Forest — can be activated or off)
             Surface(

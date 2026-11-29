@@ -54,6 +54,9 @@ class LockStateStore(private val context: Context) {
         val REMINDER_ACTIVE_DAYS_MASK = intPreferencesKey("reminder_active_days_mask")
         val LAST_SESSION_STARTED_DATE = stringPreferencesKey("last_session_started_date")
         val BONUS_FOCUS_XP = intPreferencesKey("bonus_focus_xp")
+        val FOCUS_QUOTE_TEXT = stringPreferencesKey("focus_quote_text")
+        val FOCUS_QUOTE_AUTHOR = stringPreferencesKey("focus_quote_author")
+        val FOCUS_QUOTE_TAG = stringPreferencesKey("focus_quote_tag")
     }
 
     val snapshotFlow: Flow<ActiveLockSnapshot> = context.monolithDataStore.data.map { prefs ->
@@ -112,7 +115,10 @@ class LockStateStore(private val context: Context) {
                 },
                 lastSessionStartedDateKey = prefs[Keys.LAST_SESSION_STARTED_DATE] ?: ""
             ),
-            bonusFocusXp = (prefs[Keys.BONUS_FOCUS_XP] ?: 0).coerceAtLeast(0)
+            bonusFocusXp = (prefs[Keys.BONUS_FOCUS_XP] ?: 0).coerceAtLeast(0),
+            focusQuoteText = prefs[Keys.FOCUS_QUOTE_TEXT] ?: "",
+            focusQuoteAuthor = prefs[Keys.FOCUS_QUOTE_AUTHOR] ?: "",
+            focusQuoteTag = prefs[Keys.FOCUS_QUOTE_TAG] ?: ""
         )
     }
 
@@ -131,7 +137,8 @@ class LockStateStore(private val context: Context) {
         ambientNoiseEnabled: Boolean,
         selectedSoundscape: SoundscapeType,
         ambientNoiseVolume: Float,
-        previousInterruptionFilter: Int
+        previousInterruptionFilter: Int,
+        focusQuote: StudyQuote
     ) {
         context.monolithDataStore.edit { prefs ->
             prefs[Keys.IS_LOCKED] = true
@@ -152,6 +159,9 @@ class LockStateStore(private val context: Context) {
             prefs[Keys.LEAVE_ATTEMPTS] = 0
             prefs[Keys.PREVIOUS_DND_FILTER] = previousInterruptionFilter
             prefs[Keys.LAST_SESSION_STARTED_DATE] = dateKeyFor(startEpochMillis)
+            prefs[Keys.FOCUS_QUOTE_TEXT] = focusQuote.text
+            prefs[Keys.FOCUS_QUOTE_AUTHOR] = focusQuote.author
+            prefs[Keys.FOCUS_QUOTE_TAG] = focusQuote.tag
         }
     }
 
@@ -227,6 +237,14 @@ class LockStateStore(private val context: Context) {
         context.monolithDataStore.edit { prefs ->
             val current = (prefs[Keys.BONUS_FOCUS_XP] ?: 0).coerceAtLeast(0)
             prefs[Keys.BONUS_FOCUS_XP] = current + delta
+        }
+    }
+
+    suspend fun updateFocusQuote(quote: StudyQuote) {
+        context.monolithDataStore.edit { prefs ->
+            prefs[Keys.FOCUS_QUOTE_TEXT] = quote.text
+            prefs[Keys.FOCUS_QUOTE_AUTHOR] = quote.author
+            prefs[Keys.FOCUS_QUOTE_TAG] = quote.tag
         }
     }
 

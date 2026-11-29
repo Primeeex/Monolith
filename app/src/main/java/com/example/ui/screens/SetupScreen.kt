@@ -85,8 +85,8 @@ import com.example.ui.MonolithUiState
 import com.example.ui.components.DailyTargetCard
 import com.example.ui.components.MomentumRankCard
 import com.example.ui.components.StudyReminderCard
-import com.example.ui.theme.AmberGlowSoft
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.environmentThemeBadge
 import kotlin.math.roundToInt
 
 @Composable
@@ -304,7 +304,10 @@ fun SetupScreen(
                         .fillMaxWidth()
                         .background(
                             Brush.radialGradient(
-                                colors = listOf(AmberGlowSoft, MaterialTheme.colorScheme.surface),
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                    MaterialTheme.colorScheme.surface
+                                ),
                                 radius = 520f
                             )
                         )
@@ -544,16 +547,36 @@ fun SetupScreen(
                                 }
                             )
                             Column {
-                                Text(
-                                    text = "Background Ambient Noise",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Background Ambient Noise",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (uiState.ambientNoiseEnabled) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = environmentThemeBadge(uiState.activeSoundscape),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    .testTag("active_environment_theme_badge")
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = if (uiState.ambientNoiseEnabled) {
-                                        "${uiState.activeSoundscape.title} plays continuously while locked"
+                                        "${uiState.activeSoundscape.title} sound & matching focus theme active"
                                     } else {
-                                        "Optional white noise, rain, or forest audio"
+                                        "White noise, rain, or forest with matching theme & backdrop"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant

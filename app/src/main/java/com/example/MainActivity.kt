@@ -16,6 +16,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,11 +50,13 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.SoundscapeType
 import com.example.system.StudyOverlayLockService
 import com.example.system.StudyVaultRuntimeBus
 import com.example.ui.MainTab
 import com.example.ui.MonolithUiState
 import com.example.ui.MonolithViewModel
+import com.example.ui.components.AmbientEnvironmentBackdrop
 import com.example.ui.components.SessionCompleteDialog
 import com.example.ui.screens.CallsAndShieldScreen
 import com.example.ui.screens.InsightsScreen
@@ -76,8 +80,14 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            MonolithTheme {
-                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val activeEnvironment = if (uiState.ambientNoiseEnabled) {
+                uiState.activeSoundscape
+            } else {
+                SoundscapeType.OFF
+            }
+
+            MonolithTheme(environment = activeEnvironment) {
 
                 val postNotifLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
@@ -217,6 +227,7 @@ private fun MonolithAppShell(
             onSelectSoundscape = viewModel::selectSoundscape,
             onUpdateSoundscapeGain = viewModel::updateSoundscapeGain,
             onDialNumber = onDialFromVault,
+            onRefreshQuote = viewModel::refreshActiveLockQuote,
             onVerifyPartnerPin = viewModel::verifyPartnerPinAndUnlock,
             onEmergencyUnlock = viewModel::emergencyUnlockConfirmed
         )
@@ -228,33 +239,90 @@ private fun MonolithAppShell(
         viewModel.selectTab(MainTab.VAULT)
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 840.dp
+    val activeEnvironment = if (uiState.ambientNoiseEnabled) {
+        uiState.activeSoundscape
+    } else {
+        SoundscapeType.OFF
+    }
 
-        if (useNavRail) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                NavigationRail(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ) {
-                    MainTab.entries.forEach { tab ->
-                        val selected = uiState.selectedTab == tab
-                        NavigationRailItem(
-                            selected = selected,
-                            onClick = { viewModel.selectTab(tab) },
-                            icon = { TabIcon(tab = tab, selected = selected) },
-                            label = { Text(tabLabel(tab)) },
-                            colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                indicatorColor = MaterialTheme.colorScheme.primary
-                            ),
-                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        AmbientEnvironmentBackdrop(
+            environment = activeEnvironment,
+            intensity = 0.65f
+        )
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useNavRail = maxWidth >= 840.dp
+
+            if (useNavRail) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            val selected = uiState.selectedTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(tab) },
+                                icon = { TabIcon(tab = tab, selected = selected) },
+                                label = { Text(tabLabel(tab)) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Scaffold(
+                        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                        modifier = Modifier.weight(1f)
+                    ) { innerPadding ->
+                        UnlockedTabContent(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            onRequestPostNotifications = onRequestPostNotifications,
+                            modifier = Modifier.padding(innerPadding)
                         )
                     }
                 }
+            } else {
                 Scaffold(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    modifier = Modifier.weight(1f)
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    bottomBar = {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                            tonalElevation = 0.dp
+                        ) {
+                            MainTab.entries.forEach { tab ->
+                                val selected = uiState.selectedTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectTab(tab) },
+                                    icon = { TabIcon(tab = tab, selected = selected) },
+                                    label = {
+                                        Text(
+                                            text = tabLabel(tab),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primary,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
                 ) { innerPadding ->
                     UnlockedTabContent(
                         uiState = uiState,
@@ -263,46 +331,6 @@ private fun MonolithAppShell(
                         modifier = Modifier.padding(innerPadding)
                     )
                 }
-            }
-        } else {
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                bottomBar = {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 0.dp
-                    ) {
-                        MainTab.entries.forEach { tab ->
-                            val selected = uiState.selectedTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(tab) },
-                                icon = { TabIcon(tab = tab, selected = selected) },
-                                label = {
-                                    Text(
-                                        text = tabLabel(tab),
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primary,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-            ) { innerPadding ->
-                UnlockedTabContent(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    onRequestPostNotifications = onRequestPostNotifications,
-                    modifier = Modifier.padding(innerPadding)
-                )
             }
         }
     }

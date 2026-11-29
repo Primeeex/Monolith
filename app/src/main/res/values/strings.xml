@@ -20,4 +20,6 @@
     <string name="study_reminders_subtitle_off">Get a calm nudge during your study window if you haven\'t started yet.</string>
     <string name="study_reminders_edit_hours">HOURS</string>
     <string name="study_reminders_dialog_title">Study Reminder Hours</string>
+    <string name="focus_quote_header">FOCUS ANCHOR</string>
+    <string name="focus_quote_refresh_cd">Show another motivational study quote</string>
 </resources>

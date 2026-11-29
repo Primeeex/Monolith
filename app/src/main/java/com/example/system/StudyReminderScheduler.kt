@@ -23,7 +23,7 @@ import java.util.Locale
 object StudyReminderScheduler {
 
     const val CHANNEL_GENTLE_REMINDER = "monolith_gentle_reminders"
-    const val NOTIFICATION_ID_REMINDER = 4201
+    const val NOTIFICATION_ID_REMINDER = 4301
 
     const val ACTION_STUDY_REMINDER = "com.example.action.STUDY_REMINDER"
     const val ACTION_SNOOZE_REMINDER = "com.example.action.SNOOZE_REMINDER"

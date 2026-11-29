@@ -19,6 +19,7 @@ import com.example.data.ShieldPermissionsStatus
 import com.example.data.SoundscapeType
 import com.example.data.StrictnessMode
 import com.example.data.StudyPreset
+import com.example.data.StudyQuoteLibrary
 import com.example.data.StudyReminderSchedule
 import com.example.data.StudySessionEntity
 import com.example.data.StudyTask
@@ -481,6 +482,10 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
             allowMusic = state.allowMusicDuringLock || state.ambientNoiseEnabled
         )
 
+        val sessionQuote = StudyQuoteLibrary.pickRandomQuote(
+            excludeText = state.activeLock.focusQuoteText
+        )
+
         viewModelScope.launch {
             repository.activateLock(
                 startEpochMillis = now,
@@ -497,7 +502,8 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                 ambientNoiseEnabled = state.ambientNoiseEnabled,
                 selectedSoundscape = state.activeSoundscape,
                 ambientNoiseVolume = state.soundscapeGain,
-                previousInterruptionFilter = prevDnd
+                previousInterruptionFilter = prevDnd,
+                focusQuote = sessionQuote
             )
             StudyVaultRuntimeBus.setLockActive(true)
             StudyLockService.start(
@@ -728,6 +734,17 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleDeskDimMode() {
         _uiState.update { it.copy(isDeskDimMode = !it.isDeskDimMode) }
+    }
+
+    fun refreshActiveLockQuote() {
+        val currentLock = _uiState.value.activeLock
+        if (!currentLock.isLocked) return
+        val nextQuote = StudyQuoteLibrary.pickRandomQuote(
+            excludeText = currentLock.focusQuoteText
+        )
+        viewModelScope.launch {
+            repository.updateFocusQuote(nextQuote)
+        }
     }
 
     fun showTransientBanner(message: String) {

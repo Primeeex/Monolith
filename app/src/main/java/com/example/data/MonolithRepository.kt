@@ -28,7 +28,8 @@ class MonolithRepository(
         ambientNoiseEnabled: Boolean,
         selectedSoundscape: SoundscapeType,
         ambientNoiseVolume: Float,
-        previousInterruptionFilter: Int
+        previousInterruptionFilter: Int,
+        focusQuote: StudyQuote
     ) {
         lockStateStore.saveActiveLock(
             startEpochMillis = startEpochMillis,
@@ -45,7 +46,8 @@ class MonolithRepository(
             ambientNoiseEnabled = ambientNoiseEnabled,
             selectedSoundscape = selectedSoundscape,
             ambientNoiseVolume = ambientNoiseVolume,
-            previousInterruptionFilter = previousInterruptionFilter
+            previousInterruptionFilter = previousInterruptionFilter,
+            focusQuote = focusQuote
         )
     }
 
@@ -91,6 +93,10 @@ class MonolithRepository(
 
     suspend fun addBonusFocusXp(delta: Int) {
         lockStateStore.addBonusFocusXp(delta)
+    }
+
+    suspend fun updateFocusQuote(quote: StudyQuote) {
+        lockStateStore.updateFocusQuote(quote)
     }
 
     suspend fun hasSessionSince(sinceMillis: Long): Boolean {

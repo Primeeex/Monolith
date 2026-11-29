@@ -174,7 +174,10 @@ data class ActiveLockSnapshot(
     val ambientNoiseVolume: Float = 0.55f,
     val dailyTargetMinutes: Int = 120,
     val reminderSchedule: StudyReminderSchedule = StudyReminderSchedule(),
-    val bonusFocusXp: Int = 0
+    val bonusFocusXp: Int = 0,
+    val focusQuoteText: String = "",
+    val focusQuoteAuthor: String = "",
+    val focusQuoteTag: String = ""
 ) {
     fun remainingMillis(nowMillis: Long = System.currentTimeMillis()): Long {
         if (!isLocked) return 0L

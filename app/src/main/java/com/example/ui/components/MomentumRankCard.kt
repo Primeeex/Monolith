@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.DopamineProfile
 import com.example.data.StudyBadge
-import com.example.ui.theme.AmberGlowSoft
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
 @Composable
@@ -68,7 +67,7 @@ fun MomentumRankCard(
                 .background(
                     Brush.horizontalGradient(
                         colors = listOf(
-                            AmberGlowSoft,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                             MaterialTheme.colorScheme.surface
                         )
                     )

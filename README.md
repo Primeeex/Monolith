@@ -9,6 +9,19 @@
 
 ---
 
+## Download & Install (Android APK)
+
+Want to use Monolith right away without compiling from source?
+
+1. Open the **[Releases](../../releases)** page on GitHub and pick the **Latest** release.
+2. Under **Assets**, download **`Monolith-latest.apk`** (or the latest versioned **`Monolith-vX.Y.Z.apk`**) onto your Android phone (Android 7.0 / API 24+).
+3. Tap the downloaded APK and allow **Install unknown apps** if Android prompts you.
+4. Open **Monolith**, go to the **Shield** tab, and grant **Display Over Other Apps**, **Do Not Disturb**, and **Notification Access** so the lock overlay and notification shield work at full strength.
+
+*(SHA-256 checksums are published alongside every release in `SHA256SUMS.txt`.)*
+
+---
+
 ## Core Features
 
 ### 1. Unbypassable Study Phone Lock
@@ -27,8 +40,9 @@
 - **Permitted Song Controls**: Real-time `MediaSessionManager` / `AudioManager` controls (play/pause, next, previous, volume) for Spotify, YouTube Music, and other audio apps without leaving the lock screen.
 - **VIP Quick-Call Contacts & Emergency Dialer**: One-tap calling for trusted contacts plus built-in 911/112 emergency buttons and an in-vault dialpad.
 
-### 3. Background Ambient Noise Player
+### 3. Background Ambient Noise Player & Dynamic Environments
 - Built-in stereo real-time audio synthesizer (`FocusSoundEngine` via `AudioTrack`) running inside `StudyLockService` with **White Noise**, **Rain**, and **Forest** soundscapes.
+- **Adaptive Ambient Themes & Animated Backdrops**: Selecting an ambient soundscape smoothly transitions the entire Material 3 color palette and renders matching animated Canvas patterns across the app, Lock Vault, and overlay lock—cobalt-azure with falling raindrops & ripples for **Rain**, deep pine emerald with swaying woodland ridges & glowing fireflies for **Forest**, and arctic ice-cyan with flowing harmonic sound waves for **White Noise**.
 - Toggleable before locking or live inside the Vault with a dedicated volume slider.
 
 ### 4. Daily Study Target & Gentle Reminders
@@ -58,7 +72,7 @@
 
 ### Prerequisites
 - **Android Studio** (Ladybug or newer)
-- **JDK 17** and **Android SDK 36** (`minSdk = 24`, `targetSdk = 36`)
+- **JDK 21** (required for AGP 9.1 and Robolectric Android SDK 36 tests) and **Android SDK 36.1** (`minSdk = 24`, `targetSdk = 36`)
 - **Gradle 9.3.1** (see `gradle/wrapper/gradle-wrapper.properties`)
 
 ### Build & Test Commands
@@ -81,8 +95,11 @@ On first launch, open the **Shield** tab to grant **Display Over Other Apps**, *
 
 This repository includes automated **Android CI** (`.github/workflows/android-ci.yml`) and **GitHub Releases** (`.github/workflows/release.yml`) workflows.
 
-### 1. Optional: Configure Release Signing Secrets
-In your GitHub repository go to **Settings → Secrets and variables → Actions** and add:
+### Automatic Rolling Builds (`latest`)
+Every push to `main` automatically runs unit tests, builds an installable APK, generates `SHA256SUMS.txt`, and publishes/updates the **`Monolith Latest`** release on the GitHub **Releases** page so anyone can download and install the app immediately.
+
+### Optional: Configure Release Signing Secrets
+For Play Store bundles (`.aab`) or custom upload-key signing, go to **Settings → Secrets and variables → Actions** and add:
 
 | Secret Name | Description |
 | :--- | :--- |
@@ -90,14 +107,14 @@ In your GitHub repository go to **Settings → Secrets and variables → Actions
 | `STORE_PASSWORD` | Password for the upload keystore |
 | `KEY_PASSWORD` | Password for the `upload` key alias |
 
-*(If these secrets are not yet configured, the release workflow automatically builds and publishes a signed debug preview APK + `SHA256SUMS.txt` so releases work immediately.)*
+*(If these secrets are not configured, the release workflow automatically builds and publishes an installable APK signed with the repository debug key + `SHA256SUMS.txt` so downloads work immediately out of the box.)*
 
-### 2. Create a Versioned Release
+### Create a Versioned Release (`v*.*.*`)
 ```bash
 git tag -a v1.0.0 -m "Release v1.0.0"
 git push origin v1.0.0
 ```
-Pushing any `v*.*.*` tag automatically runs tests, builds the APK/AAB, computes `SHA256SUMS.txt`, and publishes a GitHub Release with categorized release notes.
+You can also trigger a versioned release manually anytime from the **Actions → Release Android App → Run workflow** button.
 
 ---
 

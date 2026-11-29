@@ -27,6 +27,7 @@ import com.example.data.LockStateStore
 import com.example.data.MonolithDatabase
 import com.example.data.SecurityHashUtil
 import com.example.data.SoundscapeType
+import com.example.data.StudyQuoteLibrary
 import com.example.data.StudySessionEntity
 import com.example.ui.components.OverlayLockScreenContent
 import com.example.ui.components.OverlayUiState
@@ -143,8 +144,13 @@ class StudyOverlayLockService : Service() {
             setViewTreeSavedStateRegistryOwner(owner)
             setViewTreeViewModelStoreOwner(owner)
             setContent {
-                MonolithTheme {
-                    val state by overlayUiState.collectAsState()
+                val state by overlayUiState.collectAsState()
+                val activeEnvironment = if (state.ambientNoiseEnabled) {
+                    state.activeSoundscape
+                } else {
+                    SoundscapeType.OFF
+                }
+                MonolithTheme(environment = activeEnvironment) {
                     OverlayLockScreenContent(
                         state = state,
                         onTogglePlayPause = {
@@ -203,6 +209,14 @@ class StudyOverlayLockService : Service() {
                         onRestoreFullOverlay = {
                             StudyVaultRuntimeBus.isPermittedCallActive.set(false)
                             switchOverlayWindowMode(minimizedForCall = false)
+                        },
+                        onRefreshQuote = {
+                            val nextQuote = StudyQuoteLibrary.pickRandomQuote(
+                                excludeText = overlayUiState.value.snapshot.focusQuoteText
+                            )
+                            serviceScope.launch {
+                                lockStateStore.updateFocusQuote(nextQuote)
+                            }
                         },
                         onVerifyPartnerPin = { pin ->
                             if (state.snapshot.noEmergencyEnd) {

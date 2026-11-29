@@ -17,8 +17,8 @@ Thank you for your interest in contributing to **Monolith**! Every bug report, f
 
 ### Prerequisites
 - **Android Studio** (Ladybug or newer recommended)
-- **JDK 17** (project targets Java 11 bytecode compatibility)
-- **Android SDK 36** (`minSdk = 24`, `targetSdk = 36`)
+- **JDK 21** (required for AGP 9.1 and Robolectric Android SDK 36 tests; app bytecode targets Java 11)
+- **Android SDK 36.1** (`minSdk = 24`, `targetSdk = 36`)
 - **Gradle 9.3.1** (defined in `gradle/wrapper/gradle-wrapper.properties`)
 
 ### Running Locally
