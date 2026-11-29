@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
@@ -92,6 +93,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.DopamineEngine
 import com.example.data.SoundscapeType
 import com.example.data.StrictnessMode
 import com.example.ui.MonolithUiState
@@ -370,6 +372,63 @@ fun LockVaultScreen(
                 isDimMode = uiState.isDeskDimMode
             )
 
+            // Live Flow Momentum Stage & Accruing Focus XP Pill
+            if (!uiState.isDeskDimMode) {
+                val elapsedMinutes = ((totalDurationMillis - uiState.remainingMillis).coerceAtLeast(0L) / 60_000L).toInt()
+                val flowStage = DopamineEngine.computeFlowStage(elapsedMinutes)
+                val completedTaskCount = activeLock.tasks.count { it.completed }
+                val liveXp = (elapsedMinutes.coerceAtLeast(1) * 10) + (completedTaskCount * 25)
+                Spacer(modifier = Modifier.height(14.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (flowStage.stageIndex >= 2) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+                        } else {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        }
+                    ),
+                    modifier = Modifier.testTag("vault_flow_momentum_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bolt,
+                            contentDescription = null,
+                            tint = if (flowStage.stageIndex >= 2) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "${flowStage.title} • ${flowStage.subtitle}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "+$liveXp XP",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(20.dp))
 
             if (uiState.isDeskDimMode) {
@@ -521,6 +580,16 @@ fun LockVaultScreen(
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = if (task.completed) "DONE" else "+25 XP",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (task.completed) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
                                         }
                                     )
                                 }

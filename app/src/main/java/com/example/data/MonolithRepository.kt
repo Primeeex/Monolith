@@ -85,6 +85,18 @@ class MonolithRepository(
         )
     }
 
+    suspend fun updateReminderSchedule(schedule: StudyReminderSchedule) {
+        lockStateStore.updateReminderSchedule(schedule)
+    }
+
+    suspend fun addBonusFocusXp(delta: Int) {
+        lockStateStore.addBonusFocusXp(delta)
+    }
+
+    suspend fun hasSessionSince(sinceMillis: Long): Boolean {
+        return sessionDao.countSessionsSince(sinceMillis) > 0
+    }
+
     suspend fun recordCompletedSession(session: StudySessionEntity): Long {
         return sessionDao.insertSession(session)
     }

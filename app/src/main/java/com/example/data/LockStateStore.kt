@@ -13,6 +13,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.Calendar
+import java.util.Locale
 
 private val Context.monolithDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "monolith_lock_vault_prefs"
@@ -43,6 +45,15 @@ class LockStateStore(private val context: Context) {
         val SELECTED_SOUNDSCAPE = stringPreferencesKey("selected_soundscape")
         val AMBIENT_NOISE_VOLUME = floatPreferencesKey("ambient_noise_volume")
         val DAILY_TARGET_MINUTES = intPreferencesKey("daily_target_minutes")
+        val REMINDER_ENABLED = booleanPreferencesKey("reminder_enabled")
+        val REMINDER_START_HOUR = intPreferencesKey("reminder_start_hour")
+        val REMINDER_START_MINUTE = intPreferencesKey("reminder_start_minute")
+        val REMINDER_END_HOUR = intPreferencesKey("reminder_end_hour")
+        val REMINDER_END_MINUTE = intPreferencesKey("reminder_end_minute")
+        val REMINDER_INTERVAL_MINUTES = intPreferencesKey("reminder_interval_minutes")
+        val REMINDER_ACTIVE_DAYS_MASK = intPreferencesKey("reminder_active_days_mask")
+        val LAST_SESSION_STARTED_DATE = stringPreferencesKey("last_session_started_date")
+        val BONUS_FOCUS_XP = intPreferencesKey("bonus_focus_xp")
     }
 
     val snapshotFlow: Flow<ActiveLockSnapshot> = context.monolithDataStore.data.map { prefs ->
@@ -88,7 +99,20 @@ class LockStateStore(private val context: Context) {
             ambientNoiseEnabled = prefs[Keys.AMBIENT_NOISE_ENABLED] ?: false,
             selectedSoundscape = if (soundscape == SoundscapeType.OFF) SoundscapeType.RAIN else soundscape,
             ambientNoiseVolume = (prefs[Keys.AMBIENT_NOISE_VOLUME] ?: 0.55f).coerceIn(0.05f, 1f),
-            dailyTargetMinutes = (prefs[Keys.DAILY_TARGET_MINUTES] ?: 120).coerceIn(15, 720)
+            dailyTargetMinutes = (prefs[Keys.DAILY_TARGET_MINUTES] ?: 120).coerceIn(15, 720),
+            reminderSchedule = StudyReminderSchedule(
+                enabled = prefs[Keys.REMINDER_ENABLED] ?: false,
+                startHour = (prefs[Keys.REMINDER_START_HOUR] ?: 9).coerceIn(0, 23),
+                startMinute = (prefs[Keys.REMINDER_START_MINUTE] ?: 0).coerceIn(0, 59),
+                endHour = (prefs[Keys.REMINDER_END_HOUR] ?: 21).coerceIn(0, 23),
+                endMinute = (prefs[Keys.REMINDER_END_MINUTE] ?: 0).coerceIn(0, 59),
+                intervalMinutes = (prefs[Keys.REMINDER_INTERVAL_MINUTES] ?: 120).coerceIn(0, 480),
+                activeDaysMask = (prefs[Keys.REMINDER_ACTIVE_DAYS_MASK] ?: 0b1111111).let {
+                    if (it == 0) 0b1111111 else it
+                },
+                lastSessionStartedDateKey = prefs[Keys.LAST_SESSION_STARTED_DATE] ?: ""
+            ),
+            bonusFocusXp = (prefs[Keys.BONUS_FOCUS_XP] ?: 0).coerceAtLeast(0)
         )
     }
 
@@ -127,6 +151,7 @@ class LockStateStore(private val context: Context) {
             prefs[Keys.AMBIENT_NOISE_VOLUME] = ambientNoiseVolume.coerceIn(0.05f, 1f)
             prefs[Keys.LEAVE_ATTEMPTS] = 0
             prefs[Keys.PREVIOUS_DND_FILTER] = previousInterruptionFilter
+            prefs[Keys.LAST_SESSION_STARTED_DATE] = dateKeyFor(startEpochMillis)
         }
     }
 
@@ -181,6 +206,40 @@ class LockStateStore(private val context: Context) {
             selectedSoundscape?.let { prefs[Keys.SELECTED_SOUNDSCAPE] = it.name }
             ambientNoiseVolume?.let { prefs[Keys.AMBIENT_NOISE_VOLUME] = it.coerceIn(0.05f, 1f) }
             dailyTargetMinutes?.let { prefs[Keys.DAILY_TARGET_MINUTES] = it.coerceIn(15, 720) }
+        }
+    }
+
+    suspend fun updateReminderSchedule(schedule: StudyReminderSchedule) {
+        context.monolithDataStore.edit { prefs ->
+            prefs[Keys.REMINDER_ENABLED] = schedule.enabled
+            prefs[Keys.REMINDER_START_HOUR] = schedule.startHour.coerceIn(0, 23)
+            prefs[Keys.REMINDER_START_MINUTE] = schedule.startMinute.coerceIn(0, 59)
+            prefs[Keys.REMINDER_END_HOUR] = schedule.endHour.coerceIn(0, 23)
+            prefs[Keys.REMINDER_END_MINUTE] = schedule.endMinute.coerceIn(0, 59)
+            prefs[Keys.REMINDER_INTERVAL_MINUTES] = schedule.intervalMinutes.coerceIn(0, 480)
+            prefs[Keys.REMINDER_ACTIVE_DAYS_MASK] =
+                if (schedule.activeDaysMask == 0) 0b1111111 else schedule.activeDaysMask
+        }
+    }
+
+    suspend fun addBonusFocusXp(delta: Int) {
+        if (delta <= 0) return
+        context.monolithDataStore.edit { prefs ->
+            val current = (prefs[Keys.BONUS_FOCUS_XP] ?: 0).coerceAtLeast(0)
+            prefs[Keys.BONUS_FOCUS_XP] = current + delta
+        }
+    }
+
+    companion object {
+        fun dateKeyFor(epochMillis: Long = System.currentTimeMillis()): String {
+            val cal = Calendar.getInstance().apply { timeInMillis = epochMillis }
+            return String.format(
+                Locale.US,
+                "%04d-%02d-%02d",
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH) + 1,
+                cal.get(Calendar.DAY_OF_MONTH)
+            )
         }
     }
 

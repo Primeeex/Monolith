@@ -16,4 +16,8 @@
     <string name="focus_noise_title">Focus Soundscape</string>
     <string name="session_complete_title">Session Complete</string>
     <string name="caught_notifications_header">Caught While Studying</string>
+    <string name="study_reminders_title">GENTLE STUDY REMINDERS</string>
+    <string name="study_reminders_subtitle_off">Get a calm nudge during your study window if you haven\'t started yet.</string>
+    <string name="study_reminders_edit_hours">HOURS</string>
+    <string name="study_reminders_dialog_title">Study Reminder Hours</string>
 </resources>

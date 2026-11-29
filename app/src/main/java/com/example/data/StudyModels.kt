@@ -125,6 +125,31 @@ data class ShieldPermissionsStatus(
     val isScreenPinned: Boolean = false
 )
 
+data class StudyReminderSchedule(
+    val enabled: Boolean = false,
+    val startHour: Int = 9,
+    val startMinute: Int = 0,
+    val endHour: Int = 21,
+    val endMinute: Int = 0,
+    val intervalMinutes: Int = 120,
+    val activeDaysMask: Int = 0b1111111,
+    val lastSessionStartedDateKey: String = ""
+) {
+    fun isDayEnabled(calendarDayOfWeek: Int): Boolean {
+        // Calendar.SUNDAY == 1 .. Calendar.SATURDAY == 7 -> bit 0..6
+        val bitIndex = (calendarDayOfWeek - 1).coerceIn(0, 6)
+        return (activeDaysMask and (1 shl bitIndex)) != 0
+    }
+
+    fun toggleDay(bitIndex: Int): StudyReminderSchedule {
+        val bit = 1 shl bitIndex.coerceIn(0, 6)
+        val toggled = activeDaysMask xor bit
+        // Always keep at least one day active
+        val safeMask = if (toggled == 0) bit else toggled
+        return copy(activeDaysMask = safeMask)
+    }
+}
+
 data class ActiveLockSnapshot(
     val isLocked: Boolean = false,
     val startEpochMillis: Long = 0L,
@@ -147,7 +172,9 @@ data class ActiveLockSnapshot(
     val ambientNoiseEnabled: Boolean = false,
     val selectedSoundscape: SoundscapeType = SoundscapeType.RAIN,
     val ambientNoiseVolume: Float = 0.55f,
-    val dailyTargetMinutes: Int = 120
+    val dailyTargetMinutes: Int = 120,
+    val reminderSchedule: StudyReminderSchedule = StudyReminderSchedule(),
+    val bonusFocusXp: Int = 0
 ) {
     fun remainingMillis(nowMillis: Long = System.currentTimeMillis()): Long {
         if (!isLocked) return 0L
@@ -168,7 +195,16 @@ data class SessionSummaryDialogState(
     val tasksTotal: Int,
     val leaveAttempts: Int,
     val endedEarly: Boolean,
-    val suggestedBreakMinutes: Int
+    val suggestedBreakMinutes: Int,
+    val earnedXp: Int = 0,
+    val xpBreakdownSummary: String = "",
+    val streakDaysAfter: Int = 0,
+    val leveledUpToRank: String? = null,
+    val newlyUnlockedBadgeTitles: List<String> = emptyList(),
+    val canClaimMysterySpark: Boolean = false,
+    val claimedSparkTier: String? = null,
+    val claimedSparkBonusXp: Int = 0,
+    val claimedSparkFlavor: String = ""
 )
 
 object SecurityHashUtil {

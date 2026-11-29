@@ -14,6 +14,9 @@ interface StudySessionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSession(session: StudySessionEntity): Long
 
+    @Query("SELECT COUNT(*) FROM study_sessions WHERE startedAtMillis >= :sinceMillis OR completedAtMillis >= :sinceMillis")
+    suspend fun countSessionsSince(sinceMillis: Long): Int
+
     @Query("DELETE FROM study_sessions WHERE id = :id")
     suspend fun deleteSessionById(id: Long)
 }

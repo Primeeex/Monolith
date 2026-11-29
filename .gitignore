@@ -1,7 +1,18 @@
+# Build outputs & Gradle
+.gradle/
+.kotlin/
+/build/
+/.build-outputs/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# IDE & OS
 *.iml
-.gradle
-.kotlin
-/local.properties
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -9,10 +20,18 @@
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+Thumbs.db
+
+# Local configuration & secrets (NEVER commit!)
 local.properties
+/local.properties
 .env
+.env.*
+!.env.example
+google-services.json
+
+# Signing keystores (debug.keystore is generated locally from debug.keystore.base64)
 debug.keystore
+*.jks
+*.keystore
+!debug.keystore.base64

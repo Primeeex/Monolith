@@ -80,8 +80,11 @@ import com.example.data.DefaultStudyPresets
 import com.example.data.SoundscapeType
 import com.example.data.StrictnessMode
 import com.example.data.StudyPreset
+import com.example.data.StudyReminderSchedule
 import com.example.ui.MonolithUiState
 import com.example.ui.components.DailyTargetCard
+import com.example.ui.components.MomentumRankCard
+import com.example.ui.components.StudyReminderCard
 import com.example.ui.theme.AmberGlowSoft
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlin.math.roundToInt
@@ -92,6 +95,11 @@ fun SetupScreen(
     onSelectPreset: (StudyPreset) -> Unit,
     onUpdateDuration: (Int) -> Unit,
     onUpdateDailyTarget: (Int) -> Unit,
+    onOpenInsights: () -> Unit,
+    onToggleStudyReminders: (Boolean) -> Unit,
+    onUpdateReminderSchedule: (StudyReminderSchedule) -> Unit,
+    onRequestPostNotifications: () -> Unit,
+    onSendTestReminder: () -> Unit,
     onUpdateIntention: (String) -> Unit,
     onAddTask: (String) -> Unit,
     onRemoveTask: (String) -> Unit,
@@ -240,11 +248,48 @@ fun SetupScreen(
                 }
             }
 
+            // Optional Transient Status Banner
+            uiState.statusBannerMessage?.let { bannerMsg ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("setup_status_banner")
+                ) {
+                    Text(
+                        text = bannerMsg,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            // Focus Momentum, Scholar Rank & Streak Card (Dopamine Habit Loop)
+            MomentumRankCard(
+                profile = uiState.dopamineProfile,
+                onClick = onOpenInsights
+            )
+
             // Daily Study Target Progress Card (Updates live as sessions complete)
             DailyTargetCard(
                 todayFocusedMinutes = uiState.todayFocusedMinutes,
                 dailyTargetMinutes = uiState.dailyTargetMinutes,
                 onUpdateDailyTarget = onUpdateDailyTarget
+            )
+
+            // Gentle Study Reminders Card (Nudges during preferred hours if not started yet)
+            StudyReminderCard(
+                schedule = uiState.reminderSchedule,
+                hasStudiedToday = uiState.hasStudiedToday,
+                nextReminderEpochMillis = uiState.nextReminderEpochMillis,
+                hasPostNotificationsPermission = uiState.permissionsStatus.hasPostNotificationsPermission,
+                onToggleEnabled = onToggleStudyReminders,
+                onSaveSchedule = onUpdateReminderSchedule,
+                onRequestPostNotifications = onRequestPostNotifications,
+                onSendTestReminder = onSendTestReminder
             )
 
             // Hero Precision Duration Dial Card

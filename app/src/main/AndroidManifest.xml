@@ -84,15 +84,22 @@
             </intent-filter>
         </service>
 
-        <!-- Boot receiver to prevent bypassing an active lock by restarting the phone -->
+        <!-- Boot & clock receiver to preserve active locks and scheduled study reminders -->
         <receiver
             android:name=".system.BootCompletedReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- Receiver for gentle scheduled study reminders during preferred study hours -->
+        <receiver
+            android:name=".system.StudyReminderReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

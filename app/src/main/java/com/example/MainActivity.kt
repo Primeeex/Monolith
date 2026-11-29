@@ -310,6 +310,7 @@ private fun MonolithAppShell(
     uiState.completedSummary?.let { summary ->
         SessionCompleteDialog(
             summary = summary,
+            onClaimMysterySpark = viewModel::claimMysteryFocusSpark,
             onStartBreak = { viewModel.dismissCompletedSummary(startBreakTimer = true) },
             onDone = { viewModel.dismissCompletedSummary(startBreakTimer = false) }
         )
@@ -334,6 +335,11 @@ private fun UnlockedTabContent(
                 onSelectPreset = viewModel::selectPreset,
                 onUpdateDuration = viewModel::updateDurationMinutes,
                 onUpdateDailyTarget = viewModel::setDailyTargetMinutes,
+                onOpenInsights = { viewModel.selectTab(MainTab.INSIGHTS) },
+                onToggleStudyReminders = viewModel::setStudyRemindersEnabled,
+                onUpdateReminderSchedule = viewModel::updateStudyReminderSchedule,
+                onRequestPostNotifications = onRequestPostNotifications,
+                onSendTestReminder = viewModel::sendTestStudyReminder,
                 onUpdateIntention = viewModel::updateDraftIntention,
                 onAddTask = viewModel::addDraftTask,
                 onRemoveTask = viewModel::removeDraftTask,

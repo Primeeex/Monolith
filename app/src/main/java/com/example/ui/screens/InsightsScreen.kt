@@ -39,6 +39,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.StudySessionEntity
 import com.example.ui.MonolithUiState
+import com.example.ui.components.MasteryRelicsGrid
+import com.example.ui.components.MomentumRankCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -85,11 +87,14 @@ fun InsightsScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Local telemetry recorded automatically by your study lock sessions.",
+                    text = "Track your Scholar Rank, study streaks, Mastery Relics, and local focus telemetry.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            // Scholar Rank & Streak Momentum Banner
+            MomentumRankCard(profile = uiState.dopamineProfile)
 
             // KPI Summary Row
             Row(
@@ -217,6 +222,11 @@ fun InsightsScreen(
                         }
                     }
                 }
+            }
+
+            // Mastery Relics Trophy Grid
+            if (uiState.dopamineProfile.badges.isNotEmpty()) {
+                MasteryRelicsGrid(badges = uiState.dopamineProfile.badges)
             }
 
             // Recent Sessions List
