@@ -1,0 +1,6 @@
+{
+  "name": "Monolith",
+  "description": "Unbypassable study phone locker that blocks notifications while keeping music controls, built-in focus soundscapes, and phone calls accessible.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

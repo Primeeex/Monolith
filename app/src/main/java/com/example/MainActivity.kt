@@ -1,0 +1,391 @@
+package com.example
+
+import android.Manifest
+import android.app.ActivityManager
+import android.content.Context
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.system.StudyOverlayLockService
+import com.example.system.StudyVaultRuntimeBus
+import com.example.ui.MainTab
+import com.example.ui.MonolithUiState
+import com.example.ui.MonolithViewModel
+import com.example.ui.components.SessionCompleteDialog
+import com.example.ui.screens.CallsAndShieldScreen
+import com.example.ui.screens.InsightsScreen
+import com.example.ui.screens.LockVaultScreen
+import com.example.ui.screens.SetupScreen
+import com.example.ui.theme.MonolithTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: MonolithViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+        }
+
+        setContent {
+            MonolithTheme {
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+                val postNotifLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) {
+                    viewModel.refreshSystemStatus()
+                }
+
+                // Sync window flags, immersive mode, and Screen Pinning with active lock state
+                val isLocked = uiState.activeLock.isLocked
+                val keepScreenOn = uiState.activeLock.keepScreenOn && isLocked
+                val pinEnabled = uiState.activeLock.pinScreenEnabled && isLocked
+
+                LaunchedEffect(isLocked, keepScreenOn, pinEnabled) {
+                    applyWindowLockFlags(isLocked = isLocked, keepScreenOn = keepScreenOn)
+                    if (isLocked && pinEnabled) {
+                        engageScreenPinning()
+                    } else if (!isLocked) {
+                        releaseScreenPinning()
+                    }
+                    viewModel.refreshSystemStatus()
+                }
+
+                MonolithAppShell(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onRequestPinScreen = {
+                        engageScreenPinning()
+                        viewModel.refreshSystemStatus()
+                    },
+                    onDialFromVault = { phoneNumber ->
+                        viewModel.dialNumberFromVault(
+                            phoneNumber = phoneNumber,
+                            onBeforeLaunchDialer = {
+                                // Temporarily release Screen Pinning & minimize overlay into Call Mode
+                                // so the Phone Dialer opens cleanly; onResume() re-seals automatically.
+                                releaseScreenPinning()
+                                StudyOverlayLockService.minimizeForCall(this)
+                            }
+                        )
+                    },
+                    onRequestPostNotifications = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            postNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val wasInPermittedCall = StudyVaultRuntimeBus.isPermittedCallActive.getAndSet(false)
+        viewModel.refreshSystemStatus()
+
+        val activeLock = viewModel.uiState.value.activeLock
+        if (activeLock.isStillActive()) {
+            applyWindowLockFlags(isLocked = true, keepScreenOn = activeLock.keepScreenOn)
+            if (activeLock.pinScreenEnabled) {
+                engageScreenPinning()
+            }
+            if (activeLock.overlayLockEnabled) {
+                if (StudyVaultRuntimeBus.isOverlayActive.value) {
+                    StudyOverlayLockService.restoreFullOverlay(this)
+                } else {
+                    StudyOverlayLockService.start(this)
+                }
+            }
+            if (wasInPermittedCall) {
+                viewModel.showTransientBanner("Call finished — Study Vault re-sealed.")
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.onActivityBackgroundedWhileLocked()
+    }
+
+    private fun applyWindowLockFlags(isLocked: Boolean, keepScreenOn: Boolean) {
+        if (keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (isLocked) {
+            controller.hide(WindowInsetsCompat.Type.navigationBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun engageScreenPinning() {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        if (am.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE) {
+            runCatching { startLockTask() }
+        }
+    }
+
+    private fun releaseScreenPinning() {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        if (am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) {
+            runCatching { stopLockTask() }
+        }
+    }
+}
+
+@Composable
+private fun MonolithAppShell(
+    uiState: MonolithUiState,
+    viewModel: MonolithViewModel,
+    onRequestPinScreen: () -> Unit,
+    onDialFromVault: (String) -> Unit,
+    onRequestPostNotifications: () -> Unit
+) {
+    if (uiState.activeLock.isLocked) {
+        LockVaultScreen(
+            uiState = uiState,
+            onBackBlocked = {
+                viewModel.showTransientBanner(
+                    "Locked until session finishes. Calls & music remain open."
+                )
+            },
+            onRequestPinScreen = onRequestPinScreen,
+            onLaunchOverlayLock = viewModel::launchOverlayLockNow,
+            onToggleDeskDimMode = viewModel::toggleDeskDimMode,
+            onToggleTask = viewModel::toggleActiveTask,
+            onTogglePlayPause = viewModel::toggleMusicPlayPause,
+            onSkipNext = viewModel::skipNextTrack,
+            onSkipPrevious = viewModel::skipPreviousTrack,
+            onUpdateMediaVolume = viewModel::updateMediaVolume,
+            onToggleAmbientNoise = viewModel::setAmbientNoiseEnabled,
+            onSelectSoundscape = viewModel::selectSoundscape,
+            onUpdateSoundscapeGain = viewModel::updateSoundscapeGain,
+            onDialNumber = onDialFromVault,
+            onVerifyPartnerPin = viewModel::verifyPartnerPinAndUnlock,
+            onEmergencyUnlock = viewModel::emergencyUnlockConfirmed
+        )
+        return
+    }
+
+    // Return to primary Vault tab when pressing Back on secondary tabs
+    BackHandler(enabled = uiState.selectedTab != MainTab.VAULT) {
+        viewModel.selectTab(MainTab.VAULT)
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 840.dp
+
+        if (useNavRail) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    MainTab.entries.forEach { tab ->
+                        val selected = uiState.selectedTab == tab
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { viewModel.selectTab(tab) },
+                            icon = { TabIcon(tab = tab, selected = selected) },
+                            label = { Text(tabLabel(tab)) },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                        )
+                    }
+                }
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.weight(1f)
+                ) { innerPadding ->
+                    UnlockedTabContent(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        onRequestPostNotifications = onRequestPostNotifications,
+                        modifier = Modifier.padding(innerPadding)
+                    )
+                }
+            }
+        } else {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                bottomBar = {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 0.dp
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            val selected = uiState.selectedTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(tab) },
+                                icon = { TabIcon(tab = tab, selected = selected) },
+                                label = {
+                                    Text(
+                                        text = tabLabel(tab),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                UnlockedTabContent(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onRequestPostNotifications = onRequestPostNotifications,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+        }
+    }
+
+    uiState.completedSummary?.let { summary ->
+        SessionCompleteDialog(
+            summary = summary,
+            onStartBreak = { viewModel.dismissCompletedSummary(startBreakTimer = true) },
+            onDone = { viewModel.dismissCompletedSummary(startBreakTimer = false) }
+        )
+    }
+}
+
+@Composable
+private fun UnlockedTabContent(
+    uiState: MonolithUiState,
+    viewModel: MonolithViewModel,
+    onRequestPostNotifications: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Crossfade(
+        targetState = uiState.selectedTab,
+        label = "main_tab_crossfade",
+        modifier = modifier.fillMaxSize()
+    ) { tab ->
+        when (tab) {
+            MainTab.VAULT -> SetupScreen(
+                uiState = uiState,
+                onSelectPreset = viewModel::selectPreset,
+                onUpdateDuration = viewModel::updateDurationMinutes,
+                onUpdateDailyTarget = viewModel::setDailyTargetMinutes,
+                onUpdateIntention = viewModel::updateDraftIntention,
+                onAddTask = viewModel::addDraftTask,
+                onRemoveTask = viewModel::removeDraftTask,
+                onSelectStrictness = viewModel::selectStrictnessMode,
+                onToggleNoEmergencyEnd = viewModel::setNoEmergencyEnd,
+                onToggleAllowMusic = viewModel::setAllowMusicDuringLock,
+                onToggleAllowCalls = viewModel::setAllowCallsDuringLock,
+                onToggleAmbientNoise = viewModel::setAmbientNoiseEnabled,
+                onSelectSoundscape = viewModel::selectSoundscape,
+                onUpdateSoundscapeGain = viewModel::updateSoundscapeGain,
+                onOpenOverlaySettings = viewModel::openOverlayPermissionSettings,
+                onOpenDndSettings = viewModel::openDndSettings,
+                onOpenNotificationListenerSettings = viewModel::openNotificationListenerSettings,
+                onTogglePinScreen = viewModel::setPinScreenEnabled,
+                onCancelBreak = viewModel::cancelBreakTimer,
+                onConfirmStartLock = { partnerPin ->
+                    viewModel.startStudyLock(partnerPin = partnerPin)
+                }
+            )
+
+            MainTab.SHIELD -> CallsAndShieldScreen(
+                uiState = uiState,
+                onSetCallPolicy = viewModel::setCallAllowPolicy,
+                onToggleOverlayLock = viewModel::setOverlayLockEnabled,
+                onTogglePinScreen = viewModel::setPinScreenEnabled,
+                onToggleKeepScreenOn = viewModel::setKeepScreenOn,
+                onAddContact = viewModel::addTrustedContact,
+                onDeleteContact = viewModel::deleteTrustedContact,
+                onOpenOverlaySettings = viewModel::openOverlayPermissionSettings,
+                onOpenDndSettings = viewModel::openDndSettings,
+                onOpenNotificationListenerSettings = viewModel::openNotificationListenerSettings,
+                onRequestPostNotifications = onRequestPostNotifications
+            )
+
+            MainTab.INSIGHTS -> InsightsScreen(uiState = uiState)
+        }
+    }
+}
+
+@Composable
+private fun TabIcon(tab: MainTab, selected: Boolean) {
+    val icon = when (tab) {
+        MainTab.VAULT -> if (selected) Icons.Filled.Lock else Icons.Outlined.Lock
+        MainTab.SHIELD -> if (selected) Icons.Filled.Shield else Icons.Outlined.Shield
+        MainTab.INSIGHTS -> if (selected) Icons.Filled.BarChart else Icons.Outlined.BarChart
+    }
+    Icon(imageVector = icon, contentDescription = tabLabel(tab))
+}
+
+@Composable
+private fun tabLabel(tab: MainTab): String = when (tab) {
+    MainTab.VAULT -> stringResource(R.string.nav_vault)
+    MainTab.SHIELD -> stringResource(R.string.nav_shield)
+    MainTab.INSIGHTS -> stringResource(R.string.nav_insights)
+}

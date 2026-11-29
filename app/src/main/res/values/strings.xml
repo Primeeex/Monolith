@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Monolith</string>
+    <string name="notification_blocker_service_label">Monolith Study Shield</string>
+    <string name="nav_vault">Vault</string>
+    <string name="nav_shield">Shield</string>
+    <string name="nav_insights">Insights</string>
+    <string name="vault_subtitle">LOCK IN • BLOCK DISTRACTIONS</string>
+    <string name="seal_phone_cta">Seal Phone for %1$d min</string>
+    <string name="lock_active_badge">STUDY LOCK ACTIVE</string>
+    <string name="ironclad_locked_footer">IRONCLAD SEAL • NO EARLY EXIT</string>
+    <string name="back_blocked_message">Locked until session finishes. Calls &amp; music remain open.</string>
+    <string name="calls_sheet_title">Allowed Calls</string>
+    <string name="emergency_sos_label">Emergency Call (911)</string>
+    <string name="emergency_intl_label">Intl Emergency (112)</string>
+    <string name="music_controls_title">Song Controls</string>
+    <string name="focus_noise_title">Focus Soundscape</string>
+    <string name="session_complete_title">Session Complete</string>
+    <string name="caught_notifications_header">Caught While Studying</string>
+</resources>

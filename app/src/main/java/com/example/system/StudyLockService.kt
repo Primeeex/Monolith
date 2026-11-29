@@ -1,0 +1,300 @@
+package com.example.system
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.data.LockStateStore
+import com.example.data.SoundscapeType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+class StudyLockService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var timerJob: Job? = null
+    private val soundEngine = FocusSoundEngine()
+    private lateinit var lockStateStore: LockStateStore
+    private lateinit var shieldController: FocusShieldController
+
+    override fun onCreate() {
+        super.onCreate()
+        lockStateStore = LockStateStore(applicationContext)
+        shieldController = FocusShieldController(applicationContext)
+        ensureNotificationChannels()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                soundEngine.stop()
+                StudyVaultRuntimeBus.setLockActive(false)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            ACTION_SOUNDSCAPE -> {
+                val typeName = intent.getStringExtra(EXTRA_SOUNDSCAPE) ?: SoundscapeType.OFF.name
+                val type = runCatching { SoundscapeType.valueOf(typeName) }.getOrDefault(SoundscapeType.OFF)
+                val gain = intent.getFloatExtra(EXTRA_SOUNDSCAPE_GAIN, 0.55f)
+                soundEngine.setGain(gain)
+                if (type == SoundscapeType.OFF) {
+                    soundEngine.stop()
+                } else {
+                    soundEngine.start(type)
+                }
+                return START_STICKY
+            }
+
+            ACTION_RETURN_ALERT -> {
+                postReturnToStudyAlert()
+                return START_STICKY
+            }
+
+            else -> {
+                val endEpoch = intent?.getLongExtra(EXTRA_END_EPOCH, 0L) ?: 0L
+                val intention = intent?.getStringExtra(EXTRA_INTENTION).orEmpty()
+                startLockForeground(endEpoch, intention)
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun startLockForeground(initialEndEpoch: Long, initialIntention: String) {
+        StudyVaultRuntimeBus.setLockActive(true)
+        val notification = buildStatusNotification(
+            remainingText = formatDuration(
+                (initialEndEpoch - System.currentTimeMillis()).coerceAtLeast(0L)
+            ),
+            intention = initialIntention
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID_LOCK,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID_LOCK,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            )
+        } else {
+            startForeground(NOTIFICATION_ID_LOCK, notification)
+        }
+
+        timerJob?.cancel()
+        timerJob = serviceScope.launch {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            while (isActive) {
+                val snapshot = lockStateStore.getSnapshot()
+                if (!snapshot.isLocked) {
+                    soundEngine.stop()
+                    StudyVaultRuntimeBus.setLockActive(false)
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    break
+                }
+
+                // Keep background ambient noise player aligned with user's active toggle & choice
+                if (snapshot.ambientNoiseEnabled && snapshot.selectedSoundscape != SoundscapeType.OFF) {
+                    soundEngine.setGain(snapshot.ambientNoiseVolume)
+                    soundEngine.start(snapshot.selectedSoundscape)
+                } else {
+                    soundEngine.stop()
+                }
+
+                val remaining = snapshot.remainingMillis()
+                if (remaining <= 0L) {
+                    // Restore DND once the lock deadline naturally expires even if Activity is backgrounded
+                    shieldController.restoreDnd(snapshot.previousInterruptionFilter)
+                    soundEngine.stop()
+                    StudyVaultRuntimeBus.setLockActive(false)
+                    StudyOverlayLockService.stop(applicationContext)
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    break
+                }
+
+                nm.notify(
+                    NOTIFICATION_ID_LOCK,
+                    buildStatusNotification(
+                        remainingText = formatDuration(remaining),
+                        intention = snapshot.intention
+                    )
+                )
+                delay(5000L)
+            }
+        }
+    }
+
+    private fun postReturnToStudyAlert() {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            this,
+            102,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val alert = NotificationCompat.Builder(this, CHANNEL_GUARD_ALERT)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle("Monolith Lock Still Active")
+            .setContentText("Your study session is still sealed. Tap to return to the Vault.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFICATION_ID_RETURN, alert)
+    }
+
+    private fun buildStatusNotification(remainingText: String, intention: String): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            this,
+            101,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val subtitle = if (intention.isNotBlank()) {
+            "$remainingText left • $intention"
+        } else {
+            "$remainingText remaining • Calls & music permitted"
+        }
+
+        return NotificationCompat.Builder(this, CHANNEL_LOCK_STATUS)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle(getString(R.string.app_name) + " Vault Sealed")
+            .setContentText(subtitle)
+            .setOngoing(true)
+            .setSilent(true)
+            .setContentIntent(pending)
+            .build()
+    }
+
+    private fun ensureNotificationChannels() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val lockChannel = NotificationChannel(
+                CHANNEL_LOCK_STATUS,
+                "Active Study Lock",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Shows remaining time while your phone is sealed for studying"
+                setShowBadge(false)
+            }
+            val alertChannel = NotificationChannel(
+                CHANNEL_GUARD_ALERT,
+                "Focus Guard Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Reminds you to return if you leave Monolith during an active lock"
+            }
+            nm.createNotificationChannel(lockChannel)
+            nm.createNotificationChannel(alertChannel)
+        }
+    }
+
+    private fun formatDuration(millis: Long): String {
+        val totalSec = (millis / 1000L).coerceAtLeast(0L)
+        val hrs = totalSec / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        val secs = totalSec % 60L
+        return if (hrs > 0) {
+            "%d:%02d:%02d".format(hrs, mins, secs)
+        } else {
+            "%02d:%02d".format(mins, secs)
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        super.onDestroy()
+        soundEngine.stop()
+        timerJob?.cancel()
+        serviceScope.cancel()
+    }
+
+    companion object {
+        private const val CHANNEL_LOCK_STATUS = "monolith_lock_status"
+        private const val CHANNEL_GUARD_ALERT = "monolith_guard_alert"
+        private const val NOTIFICATION_ID_LOCK = 4101
+        private const val NOTIFICATION_ID_RETURN = 4102
+
+        const val ACTION_START = "com.example.action.LOCK_START"
+        const val ACTION_STOP = "com.example.action.LOCK_STOP"
+        const val ACTION_SOUNDSCAPE = "com.example.action.SOUNDSCAPE"
+        const val ACTION_RETURN_ALERT = "com.example.action.RETURN_ALERT"
+
+        const val EXTRA_END_EPOCH = "extra_end_epoch"
+        const val EXTRA_INTENTION = "extra_intention"
+        const val EXTRA_SOUNDSCAPE = "extra_soundscape"
+        const val EXTRA_SOUNDSCAPE_GAIN = "extra_soundscape_gain"
+
+        fun start(context: Context, endEpochMillis: Long, intention: String) {
+            val intent = Intent(context, StudyLockService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_END_EPOCH, endEpochMillis)
+                putExtra(EXTRA_INTENTION, intention)
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, StudyLockService::class.java).apply {
+                action = ACTION_STOP
+            }
+            runCatching { context.startService(intent) }
+        }
+
+        fun updateSoundscape(context: Context, type: SoundscapeType, gain: Float) {
+            val intent = Intent(context, StudyLockService::class.java).apply {
+                action = ACTION_SOUNDSCAPE
+                putExtra(EXTRA_SOUNDSCAPE, type.name)
+                putExtra(EXTRA_SOUNDSCAPE_GAIN, gain)
+            }
+            runCatching { context.startService(intent) }
+        }
+
+        fun notifyReturnToStudy(context: Context) {
+            val intent = Intent(context, StudyLockService::class.java).apply {
+                action = ACTION_RETURN_ALERT
+            }
+            runCatching { context.startService(intent) }
+        }
+    }
+}
