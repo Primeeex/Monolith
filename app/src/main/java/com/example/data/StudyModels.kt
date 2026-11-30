@@ -10,7 +10,7 @@ enum class StrictnessMode(
     IRONCLAD(
         title = "Ironclad",
         badge = "UNBYPASSABLE",
-        summary = "Zero early exit until timer hits 00:00. Only calls and song controls work."
+        summary = "Zero early exit until timer hits 00:00. Only your allowed calls & music work."
     ),
     FRICTION_GUARD(
         title = "Friction Guard",
@@ -150,6 +150,13 @@ data class StudyReminderSchedule(
     }
 }
 
+data class CustomThemeConfig(
+    val enabled: Boolean = false,
+    val primaryColorArgb: Int = 0xFFF0A830.toInt(),
+    val secondaryColorArgb: Int = 0xFF38C69A.toInt(),
+    val canvasColorArgb: Int = 0xFF0B0E11.toInt()
+)
+
 data class ActiveLockSnapshot(
     val isLocked: Boolean = false,
     val startEpochMillis: Long = 0L,
@@ -177,7 +184,8 @@ data class ActiveLockSnapshot(
     val bonusFocusXp: Int = 0,
     val focusQuoteText: String = "",
     val focusQuoteAuthor: String = "",
-    val focusQuoteTag: String = ""
+    val focusQuoteTag: String = "",
+    val customTheme: CustomThemeConfig = CustomThemeConfig()
 ) {
     fun remainingMillis(nowMillis: Long = System.currentTimeMillis()): Long {
         if (!isLocked) return 0L

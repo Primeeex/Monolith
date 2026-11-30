@@ -2,6 +2,7 @@ package com.example.system
 
 import com.example.data.CaughtNotificationItem
 import com.example.data.NowPlayingInfo
+import com.example.data.SessionSummaryDialogState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +29,9 @@ object StudyVaultRuntimeBus {
     private val _incomingCallDetected = MutableStateFlow(false)
     val incomingCallDetected: StateFlow<Boolean> = _incomingCallDetected.asStateFlow()
 
+    private val _pendingSessionSummary = MutableStateFlow<SessionSummaryDialogState?>(null)
+    val pendingSessionSummary: StateFlow<SessionSummaryDialogState?> = _pendingSessionSummary.asStateFlow()
+
     // Prevents legitimate permitted calls from being counted as focus break attempts.
     val isPermittedCallActive = AtomicBoolean(false)
 
@@ -37,9 +41,18 @@ object StudyVaultRuntimeBus {
 
     fun setLockActive(active: Boolean) {
         _isLockActive.value = active
+        _incomingCallDetected.value = false
         if (active) {
             sweepNotificationsAction?.invoke()
         }
+    }
+
+    fun postPendingSessionSummary(summary: SessionSummaryDialogState) {
+        _pendingSessionSummary.value = summary
+    }
+
+    fun clearPendingSessionSummary() {
+        _pendingSessionSummary.value = null
     }
 
     fun resetCaughtNotifications() {

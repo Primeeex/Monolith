@@ -400,7 +400,7 @@ fun LockVaultScreen(
                 val elapsedMinutes = ((totalDurationMillis - uiState.remainingMillis).coerceAtLeast(0L) / 60_000L).toInt()
                 val flowStage = DopamineEngine.computeFlowStage(elapsedMinutes)
                 val completedTaskCount = activeLock.tasks.count { it.completed }
-                val liveXp = (elapsedMinutes.coerceAtLeast(1) * 10) + (completedTaskCount * 25)
+                val liveXp = (elapsedMinutes * 10) + (completedTaskCount * 25)
                 Spacer(modifier = Modifier.height(14.dp))
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -1233,51 +1233,6 @@ private fun AudioModePill(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun SoundscapeChip(
-    type: SoundscapeType,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-        ),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = type.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                }
-            )
-            Text(
-                text = type.subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

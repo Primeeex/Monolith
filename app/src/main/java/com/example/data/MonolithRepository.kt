@@ -5,13 +5,34 @@ import kotlinx.coroutines.flow.Flow
 class MonolithRepository(
     private val sessionDao: StudySessionDao,
     private val contactDao: TrustedContactDao,
+    private val badgeDao: FocusBadgeDao,
     private val lockStateStore: LockStateStore
 ) {
     val activeLockFlow: Flow<ActiveLockSnapshot> = lockStateStore.snapshotFlow
     val allSessionsFlow: Flow<List<StudySessionEntity>> = sessionDao.getAllSessions()
     val trustedContactsFlow: Flow<List<TrustedContactEntity>> = contactDao.getAllContacts()
+    val unlockedBadgesFlow: Flow<List<FocusBadgeEntity>> = badgeDao.getAllUnlockedBadges()
+
+    fun observeSessionsInRange(startMillis: Long, endMillis: Long): Flow<List<StudySessionEntity>> =
+        sessionDao.getSessionsInRange(startMillis, endMillis)
 
     suspend fun getLockSnapshot(): ActiveLockSnapshot = lockStateStore.getSnapshot()
+
+    suspend fun getUnlockedBadgesSnapshot(): List<FocusBadgeEntity> =
+        badgeDao.getUnlockedBadgesSnapshot()
+
+    /**
+     * Inserts newly earned Focus Badges using IGNORE conflict resolution and returns
+     * only the badges that were genuinely persisted for the first time (rowId != -1L),
+     * preventing duplicate XP awards across concurrent completion paths.
+     */
+    suspend fun persistNewlyUnlockedBadges(badges: List<FocusBadgeEntity>): List<FocusBadgeEntity> {
+        if (badges.isEmpty()) return emptyList()
+        val rowIds = badgeDao.insertUnlockedBadges(badges)
+        return badges.filterIndexed { index, _ ->
+            rowIds.getOrElse(index) { -1L } != -1L
+        }
+    }
 
     suspend fun activateLock(
         startEpochMillis: Long,
@@ -97,6 +118,10 @@ class MonolithRepository(
 
     suspend fun updateFocusQuote(quote: StudyQuote) {
         lockStateStore.updateFocusQuote(quote)
+    }
+
+    suspend fun updateCustomTheme(config: CustomThemeConfig) {
+        lockStateStore.updateCustomTheme(config)
     }
 
     suspend fun hasSessionSince(sinceMillis: Long): Boolean {

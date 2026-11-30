@@ -111,6 +111,7 @@ fun SetupScreen(
     onSelectSoundscape: (SoundscapeType) -> Unit,
     onUpdateSoundscapeGain: (Float) -> Unit,
     onOpenOverlaySettings: () -> Unit,
+    onToggleOverlayLock: (Boolean) -> Unit,
     onOpenDndSettings: () -> Unit,
     onOpenNotificationListenerSettings: () -> Unit,
     onTogglePinScreen: (Boolean) -> Unit,
@@ -469,7 +470,13 @@ fun SetupScreen(
                         title = "Overlay Lock",
                         armed = uiState.permissionsStatus.hasOverlayPermission && uiState.overlayLockEnabled,
                         icon = Icons.Default.Layers,
-                        onClick = onOpenOverlaySettings,
+                        onClick = {
+                            if (uiState.permissionsStatus.hasOverlayPermission && !uiState.overlayLockEnabled) {
+                                onToggleOverlayLock(true)
+                            } else {
+                                onOpenOverlaySettings()
+                            }
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("arm_overlay_chip")
@@ -562,7 +569,10 @@ fun SetupScreen(
                                             color = MaterialTheme.colorScheme.primaryContainer
                                         ) {
                                             Text(
-                                                text = environmentThemeBadge(uiState.activeSoundscape),
+                                                text = environmentThemeBadge(
+                                                    environment = uiState.activeSoundscape,
+                                                    customThemeEnabled = uiState.customTheme.enabled
+                                                ),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier
@@ -574,7 +584,11 @@ fun SetupScreen(
                                 }
                                 Text(
                                     text = if (uiState.ambientNoiseEnabled) {
-                                        "${uiState.activeSoundscape.title} sound & matching focus theme active"
+                                        if (uiState.customTheme.enabled) {
+                                            "${uiState.activeSoundscape.title} sound active with your Custom Theme"
+                                        } else {
+                                            "${uiState.activeSoundscape.title} sound & matching focus theme active"
+                                        }
                                     } else {
                                         "White noise, rain, or forest with matching theme & backdrop"
                                     },
@@ -1185,12 +1199,18 @@ private fun SealConfirmationDialog(
         if (ambientNoiseLabel != null) add("$ambientNoiseLabel ambient audio")
     }.ifEmpty { listOf("No exceptions (pure silence)") }.joinToString(" • ")
 
+    val isUnbypassable = noEmergencyEnd || strictnessMode == StrictnessMode.IRONCLAD
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
-                text = if (noEmergencyEnd) "Zero-Escape Lock ($minutes min)?" else "Seal Phone for $minutes min?",
+                text = when {
+                    noEmergencyEnd -> "Zero-Escape Lock ($minutes min)?"
+                    strictnessMode == StrictnessMode.IRONCLAD -> "Ironclad Seal ($minutes min)?"
+                    else -> "Seal Phone for $minutes min?"
+                },
                 style = MaterialTheme.typography.headlineMedium
             )
         },
@@ -1201,9 +1221,9 @@ private fun SealConfirmationDialog(
                 } else {
                     when (strictnessMode) {
                         StrictnessMode.IRONCLAD ->
-                            "Notifications will be muted and dismissed until the timer reaches 00:00."
+                            "IRONCLAD LOCK — No early exit until 00:00. Notifications will be muted and dismissed until the full $minutes minutes finish."
                         StrictnessMode.FRICTION_GUARD ->
-                            "Notifications will be muted and dismissed. Early exit requires friction verification."
+                            "Notifications will be muted and dismissed. Early exit requires 3 mental math problems in a row without mistakes plus a 5-second hold."
                         StrictnessMode.PARTNER_PIN ->
                             "Have a friend or study partner enter a 4-digit PIN below. The vault will not open early without this PIN."
                     }
@@ -1211,7 +1231,7 @@ private fun SealConfirmationDialog(
                 Text(
                     text = explanation,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (noEmergencyEnd) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isUnbypassable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 Surface(
@@ -1321,12 +1341,12 @@ private fun SealConfirmationDialog(
                     }
                 },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (noEmergencyEnd) {
+                    containerColor = if (isUnbypassable) {
                         MaterialTheme.colorScheme.error
                     } else {
                         MaterialTheme.colorScheme.primary
                     },
-                    contentColor = if (noEmergencyEnd) {
+                    contentColor = if (isUnbypassable) {
                         MaterialTheme.colorScheme.onError
                     } else {
                         MaterialTheme.colorScheme.onPrimary
@@ -1334,7 +1354,7 @@ private fun SealConfirmationDialog(
                 ),
                 modifier = Modifier.testTag("confirm_seal_lock_button")
             ) {
-                Text(if (noEmergencyEnd) "Seal (No Exit)" else "Lock Now")
+                Text(if (isUnbypassable) "Seal (No Exit)" else "Lock Now")
             }
         },
         dismissButton = {

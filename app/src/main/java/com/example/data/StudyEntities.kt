@@ -27,3 +27,15 @@ data class TrustedContactEntity(
     val relationship: String,
     val createdAtMillis: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "focus_badges")
+data class FocusBadgeEntity(
+    @PrimaryKey val badgeId: String,
+    val title: String,
+    val description: String,
+    val category: String,
+    val rarity: String,
+    val unlockedAtMillis: Long,
+    val unlockedStreakDays: Int,
+    val bonusXpAwarded: Int
+)

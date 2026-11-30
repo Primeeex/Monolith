@@ -62,10 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.SessionSummaryDialogState
-import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.SageSecondary
-import com.example.ui.theme.SteelTertiary
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -103,8 +100,12 @@ fun SessionCompleteDialog(
         }
     }
 
-    val particles = remember {
-        val palette = listOf(AmberPrimary, SageSecondary, SteelTertiary, Color(0xFFFDE08D))
+    val primarySparkColor = MaterialTheme.colorScheme.primary
+    val secondarySparkColor = MaterialTheme.colorScheme.secondary
+    val tertiarySparkColor = MaterialTheme.colorScheme.tertiary
+    val accentSparkColor = MaterialTheme.colorScheme.onPrimaryContainer
+    val particles = remember(primarySparkColor, secondarySparkColor, tertiarySparkColor, accentSparkColor) {
+        val palette = listOf(primarySparkColor, secondarySparkColor, tertiarySparkColor, accentSparkColor)
         List(26) { index ->
             val angle = (index.toFloat() / 26f) * (2f * PI.toFloat()) + (index % 3) * 0.14f
             SparkParticle(
@@ -298,11 +299,14 @@ fun SessionCompleteDialog(
                     )
                 }
 
-                // Newly Unlocked Mastery Relics
+                // Newly Unlocked Focus Badges (persisted in Room)
                 if (summary.newlyUnlockedBadgeTitles.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.testTag("newly_unlocked_badges_section")
+                    ) {
                         Text(
-                            text = "NEW RELICS UNLOCKED",
+                            text = "NEW FOCUS BADGES UNLOCKED",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
                         )

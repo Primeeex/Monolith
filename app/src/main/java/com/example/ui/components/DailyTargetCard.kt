@@ -306,11 +306,11 @@ private fun DailyTargetEditorDialog(
                 }
 
                 Slider(
-                    value = draftMinutes.toFloat().coerceIn(15f, 480f),
+                    value = draftMinutes.toFloat().coerceIn(15f, 720f),
                     onValueChange = { raw ->
-                        draftMinutes = ((raw / 15f).roundToInt() * 15).coerceIn(15, 480)
+                        draftMinutes = ((raw / 15f).roundToInt() * 15).coerceIn(15, 720)
                     },
-                    valueRange = 15f..480f,
+                    valueRange = 15f..720f,
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,

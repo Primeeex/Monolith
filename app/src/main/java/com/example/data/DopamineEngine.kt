@@ -19,12 +19,39 @@ data class FlowMomentumStage(
     val stageIndex: Int
 )
 
+enum class BadgeCategory(val label: String) {
+    STREAK("Streaks"),
+    MASTERY("Mastery")
+}
+
+enum class BadgeRarity(val label: String) {
+    COMMON("COMMON"),
+    RARE("RARE"),
+    EPIC("EPIC"),
+    MYTHIC("MYTHIC")
+}
+
 data class StudyBadge(
     val id: String,
     val title: String,
     val description: String,
-    val unlocked: Boolean
-)
+    val category: BadgeCategory,
+    val rarity: BadgeRarity,
+    val unlocked: Boolean,
+    val currentProgress: Int,
+    val targetProgress: Int,
+    val progressUnit: String,
+    val rewardXp: Int,
+    val unlockedAtMillis: Long? = null,
+    val unlockedStreakDays: Int? = null
+) {
+    val progressFraction: Float
+        get() = if (unlocked) {
+            1f
+        } else {
+            (currentProgress.toFloat() / targetProgress.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+        }
+}
 
 data class VariableRewardRoll(
     val tierLabel: String,
@@ -41,11 +68,12 @@ data class SessionXpBreakdown(
 ) {
     val totalXp: Int get() = baseXp + strictnessBonusXp + taskBonusXp + streakBonusXp
 
-    fun toReadableSummary(): String {
+    fun toReadableSummary(badgeBonusXp: Int = 0): String {
         val parts = mutableListOf("+${baseXp}m focus")
         if (strictnessBonusXp > 0) parts.add("+$strictnessBonusXp iron")
         if (taskBonusXp > 0) parts.add("+$taskBonusXp tasks")
         if (streakBonusXp > 0) parts.add("+$streakBonusXp streak")
+        if (badgeBonusXp > 0) parts.add("+$badgeBonusXp badges")
         return parts.joinToString(" • ")
     }
 }
@@ -64,11 +92,14 @@ data class DopamineProfile(
 ) {
     val unlockedBadgeCount: Int get() = badges.count { it.unlocked }
     val totalBadgeCount: Int get() = badges.size
+    val nextLockedStreakBadge: StudyBadge?
+        get() = badges.firstOrNull { it.category == BadgeCategory.STREAK && !it.unlocked }
 }
 
 /**
  * Behavioral reinforcement & habit-conditioning engine that turns focused studying into
- * predictable identity growth (Ranks, Streaks, Badges) + variable bonus rewards (Focus Sparks).
+ * predictable identity growth (Ranks, Streaks, Room-persisted Focus Badges) + variable
+ * bonus rewards (Focus Sparks).
  */
 object DopamineEngine {
 
@@ -124,6 +155,11 @@ object DopamineEngine {
         )
     }
 
+    fun isHardLockMode(strictnessModeName: String): Boolean {
+        return strictnessModeName == StrictnessMode.IRONCLAD.name ||
+            strictnessModeName == "ZERO_ESCAPE"
+    }
+
     fun computeSessionXp(
         actualMinutes: Int,
         strictnessModeName: String,
@@ -133,7 +169,7 @@ object DopamineEngine {
         streakDays: Int
     ): SessionXpBreakdown {
         val baseXp = (actualMinutes.coerceAtLeast(1) * 10)
-        val isHardLock = noEmergencyEnd || strictnessModeName == StrictnessMode.IRONCLAD.name
+        val isHardLock = noEmergencyEnd || isHardLockMode(strictnessModeName)
         val strictnessBonus = if (completedFullSession && isHardLock) {
             (baseXp * 0.25f).roundToInt()
         } else if (completedFullSession) {
@@ -201,6 +237,7 @@ object DopamineEngine {
         sessions: List<StudySessionEntity>,
         bonusXp: Int,
         dailyTargetMinutes: Int,
+        persistedBadges: List<FocusBadgeEntity> = emptyList(),
         nowMillis: Long = System.currentTimeMillis()
     ): DopamineProfile {
         val (currentStreak, bestStreak) = computeStreaks(sessions, nowMillis)
@@ -208,7 +245,7 @@ object DopamineEngine {
         // Deterministic base XP from all recorded sessions
         val sessionXp = sessions.sumOf { s ->
             val base = s.actualMinutes.coerceAtLeast(1) * 10
-            val ironBonus = if (s.completed && s.strictnessMode == StrictnessMode.IRONCLAD.name) {
+            val ironBonus = if (s.completed && isHardLockMode(s.strictnessMode)) {
                 (base * 0.25f).roundToInt()
             } else if (s.completed) {
                 (base * 0.1f).roundToInt()
@@ -233,7 +270,8 @@ object DopamineEngine {
         val badges = computeBadges(
             sessions = sessions,
             bestStreak = bestStreak,
-            dailyTargetMinutes = dailyTargetMinutes
+            dailyTargetMinutes = dailyTargetMinutes,
+            persistedBadges = persistedBadges
         )
 
         return DopamineProfile(
@@ -250,72 +288,229 @@ object DopamineEngine {
         )
     }
 
+    /**
+     * Builds Room [FocusBadgeEntity] rows for any unlocked badge in [profile] that has not
+     * yet been persisted in [persistedBadges].
+     */
+    fun collectNewlyUnlockedBadgeEntities(
+        profile: DopamineProfile,
+        persistedBadges: List<FocusBadgeEntity>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<FocusBadgeEntity> {
+        val persistedIds = persistedBadges.map { it.badgeId }.toSet()
+        return profile.badges
+            .filter { it.unlocked && it.id !in persistedIds }
+            .map { badge ->
+                FocusBadgeEntity(
+                    badgeId = badge.id,
+                    title = badge.title,
+                    description = badge.description,
+                    category = badge.category.name,
+                    rarity = badge.rarity.name,
+                    unlockedAtMillis = nowMillis,
+                    unlockedStreakDays = maxOf(profile.currentStreakDays, profile.bestStreakDays),
+                    bonusXpAwarded = badge.rewardXp
+                )
+            }
+    }
+
     private fun computeBadges(
         sessions: List<StudySessionEntity>,
         bestStreak: Int,
-        dailyTargetMinutes: Int
+        dailyTargetMinutes: Int,
+        persistedBadges: List<FocusBadgeEntity>
     ): List<StudyBadge> {
+        val persistedMap = persistedBadges.associateBy { it.badgeId }
         val completedSessions = sessions.filter { it.completed }
         val totalBlocked = sessions.sumOf { it.blockedNotificationsCount }
         val totalTasksDone = sessions.sumOf { it.tasksCompleted }
-        val hasIronFinish = completedSessions.any {
-            it.strictnessMode == StrictnessMode.IRONCLAD.name && it.leaveAttempts == 0
+        val totalFocusedMinutes = sessions.sumOf { it.actualMinutes }
+        val ironFinishCount = completedSessions.count {
+            isHardLockMode(it.strictnessMode) && it.leaveAttempts == 0
         }
-        val hasDeepFlow = completedSessions.any { it.actualMinutes >= 45 }
+        val longestCompletedMin = completedSessions.maxOfOrNull { it.actualMinutes } ?: 0
 
         val safeTarget = dailyTargetMinutes.coerceAtLeast(15)
         val minutesByDay = sessions.groupBy { dayKey(it.completedAtMillis) }
             .mapValues { (_, list) -> list.sumOf { it.actualMinutes } }
-        val hitDailyTarget = minutesByDay.values.any { it >= safeTarget }
+        val bestDayMinutes = minutesByDay.values.maxOrNull() ?: 0
+
+        fun buildBadge(
+            id: String,
+            title: String,
+            description: String,
+            category: BadgeCategory,
+            rarity: BadgeRarity,
+            currentProgress: Int,
+            targetProgress: Int,
+            progressUnit: String,
+            rewardXp: Int,
+            criteriaMet: Boolean
+        ): StudyBadge {
+            val saved = persistedMap[id]
+            val unlocked = saved != null || criteriaMet
+            return StudyBadge(
+                id = id,
+                title = title,
+                description = description,
+                category = category,
+                rarity = rarity,
+                unlocked = unlocked,
+                currentProgress = if (unlocked) targetProgress else currentProgress.coerceIn(0, targetProgress),
+                targetProgress = targetProgress,
+                progressUnit = progressUnit,
+                rewardXp = rewardXp,
+                unlockedAtMillis = saved?.unlockedAtMillis,
+                unlockedStreakDays = saved?.unlockedStreakDays
+            )
+        }
 
         return listOf(
-            StudyBadge(
+            // Streak Focus Badges (rewarding consistent daily study streaks)
+            buildBadge(
+                id = "streak_2",
+                title = "2-Day Ignition",
+                description = "Study 2 consecutive days to spark your habit loop",
+                category = BadgeCategory.STREAK,
+                rarity = BadgeRarity.COMMON,
+                currentProgress = bestStreak,
+                targetProgress = 2,
+                progressUnit = "days",
+                rewardXp = 25,
+                criteriaMet = bestStreak >= 2
+            ),
+            buildBadge(
+                id = "streak_3",
+                title = "3-Day Spark",
+                description = "Maintain a 3-day study streak without breaking",
+                category = BadgeCategory.STREAK,
+                rarity = BadgeRarity.COMMON,
+                currentProgress = bestStreak,
+                targetProgress = 3,
+                progressUnit = "days",
+                rewardXp = 50,
+                criteriaMet = bestStreak >= 3
+            ),
+            buildBadge(
+                id = "streak_7",
+                title = "7-Day Flame",
+                description = "Maintain a full 7-day study streak",
+                category = BadgeCategory.STREAK,
+                rarity = BadgeRarity.RARE,
+                currentProgress = bestStreak,
+                targetProgress = 7,
+                progressUnit = "days",
+                rewardXp = 120,
+                criteriaMet = bestStreak >= 7
+            ),
+            buildBadge(
+                id = "streak_14",
+                title = "14-Day Vanguard",
+                description = "Hold a 14-day unbroken daily study streak",
+                category = BadgeCategory.STREAK,
+                rarity = BadgeRarity.EPIC,
+                currentProgress = bestStreak,
+                targetProgress = 14,
+                progressUnit = "days",
+                rewardXp = 250,
+                criteriaMet = bestStreak >= 14
+            ),
+            buildBadge(
+                id = "streak_30",
+                title = "30-Day Monolith",
+                description = "Forge an unstoppable 30-day study streak",
+                category = BadgeCategory.STREAK,
+                rarity = BadgeRarity.MYTHIC,
+                currentProgress = bestStreak,
+                targetProgress = 30,
+                progressUnit = "days",
+                rewardXp = 500,
+                criteriaMet = bestStreak >= 30
+            ),
+            // Mastery & Discipline Focus Badges
+            buildBadge(
                 id = "first_seal",
                 title = "First Seal",
-                description = "Finish your first study lock",
-                unlocked = completedSessions.isNotEmpty()
+                description = "Complete your very first locked study session",
+                category = BadgeCategory.MASTERY,
+                rarity = BadgeRarity.COMMON,
+                currentProgress = completedSessions.size,
+                targetProgress = 1,
+                progressUnit = "session",
+                rewardXp = 25,
+                criteriaMet = completedSessions.isNotEmpty()
             ),
-            StudyBadge(
+            buildBadge(
                 id = "iron_will",
                 title = "Iron Will",
                 description = "Complete an Ironclad lock with 0 leave attempts",
-                unlocked = hasIronFinish
+                category = BadgeCategory.MASTERY,
+                rarity = BadgeRarity.RARE,
+                currentProgress = ironFinishCount,
+                targetProgress = 1,
+                progressUnit = "lock",
+                rewardXp = 75,
+                criteriaMet = ironFinishCount >= 1
             ),
-            StudyBadge(
+            buildBadge(
                 id = "deep_flow",
                 title = "Flow State",
-                description = "Finish a 45+ minute uninterrupted session",
-                unlocked = hasDeepFlow
+                description = "Finish a 45+ minute uninterrupted study session",
+                category = BadgeCategory.MASTERY,
+                rarity = BadgeRarity.RARE,
+                currentProgress = longestCompletedMin,
+                targetProgress = 45,
+                progressUnit = "min",
+                rewardXp = 80,
+                criteriaMet = longestCompletedMin >= 45
             ),
-            StudyBadge(
-                id = "streak_3",
-                title = "3-Day Spark",
-                description = "Study 3 consecutive days",
-                unlocked = bestStreak >= 3
-            ),
-            StudyBadge(
-                id = "streak_7",
-                title = "7-Day Flame",
-                description = "Maintain a 7-day study streak",
-                unlocked = bestStreak >= 7
-            ),
-            StudyBadge(
+            buildBadge(
                 id = "target_crusher",
                 title = "Goal Crusher",
-                description = "Hit your Daily Study Target",
-                unlocked = hitDailyTarget
+                description = "Reach your Daily Study Target in a single day",
+                category = BadgeCategory.MASTERY,
+                rarity = BadgeRarity.RARE,
+                currentProgress = bestDayMinutes,
+                targetProgress = safeTarget,
+                progressUnit = "min",
+                rewardXp = 75,
+                criteriaMet = bestDayMinutes >= safeTarget
             ),
-            StudyBadge(
+            buildBadge(
                 id = "task_finisher",
                 title = "Task Crusher",
-                description = "Check off 10 study tasks while locked",
-                unlocked = totalTasksDone >= 10
+                description = "Check off 10 study tasks while locked in the vault",
+                category = BadgeCategory.MASTERY,
+                rarity = BadgeRarity.RARE,
+                currentProgress = totalTasksDone,
+                targetProgress = 10,
+                progressUnit = "tasks",
+                rewardXp = 90,
+                criteriaMet = totalTasksDone >= 10
             ),
-            StudyBadge(
+            buildBadge(
                 id = "distraction_slayer",
                 title = "Noise Slayer",
-                description = "Block 25+ distracting notifications",
-                unlocked = totalBlocked >= 25
+                description = "Block 25+ distracting notifications across sessions",
+                category = BadgeCategory.MASTERY,
+                rarity = BadgeRarity.EPIC,
+                currentProgress = totalBlocked,
+                targetProgress = 25,
+                progressUnit = "blocked",
+                rewardXp = 100,
+                criteriaMet = totalBlocked >= 25
+            ),
+            buildBadge(
+                id = "focus_centurion",
+                title = "Focus Centurion",
+                description = "Accumulate 600+ minutes (10 hours) of deep focus",
+                category = BadgeCategory.MASTERY,
+                rarity = BadgeRarity.MYTHIC,
+                currentProgress = totalFocusedMinutes,
+                targetProgress = 600,
+                progressUnit = "min",
+                rewardXp = 300,
+                criteriaMet = totalFocusedMinutes >= 600
             )
         )
     }

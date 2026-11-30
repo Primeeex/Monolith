@@ -6,9 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.ActiveLockSnapshot
 import com.example.data.CallAllowPolicy
 import com.example.data.CaughtNotificationItem
+import com.example.data.CustomThemeConfig
 import com.example.data.DefaultStudyPresets
 import com.example.data.DopamineEngine
 import com.example.data.DopamineProfile
+import com.example.data.FocusBadgeEntity
 import com.example.data.LockStateStore
 import com.example.data.MonolithDatabase
 import com.example.data.MonolithRepository
@@ -24,6 +26,8 @@ import com.example.data.StudyReminderSchedule
 import com.example.data.StudySessionEntity
 import com.example.data.StudyTask
 import com.example.data.TrustedContactEntity
+import com.example.data.WeeklyStudyAggregator
+import com.example.data.WeeklyStudySummary
 import com.example.system.FocusShieldController
 import com.example.system.MediaPlaybackController
 import com.example.system.RewardFeedbackPlayer
@@ -31,11 +35,14 @@ import com.example.system.StudyLockService
 import com.example.system.StudyOverlayLockService
 import com.example.system.StudyReminderScheduler
 import com.example.system.StudyVaultRuntimeBus
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -77,6 +84,12 @@ data class MonolithUiState(
     val permissionsStatus: ShieldPermissionsStatus = ShieldPermissionsStatus(),
     val trustedContacts: List<TrustedContactEntity> = emptyList(),
     val sessionHistory: List<StudySessionEntity> = emptyList(),
+    val persistedBadges: List<FocusBadgeEntity> = emptyList(),
+    val weeklyStudySummary: WeeklyStudySummary = WeeklyStudyAggregator.buildSummary(
+        sessions = emptyList(),
+        weekOffset = 0,
+        dailyTargetMinutes = 120
+    ),
     val dailyTargetMinutes: Int = 120,
     val todayFocusedMinutes: Int = 0,
     val dopamineProfile: DopamineProfile = DopamineProfile(),
@@ -85,7 +98,8 @@ data class MonolithUiState(
     val nextReminderEpochMillis: Long? = null,
     val completedSummary: SessionSummaryDialogState? = null,
     val breakRemainingMillis: Long = 0L,
-    val statusBannerMessage: String? = null
+    val statusBannerMessage: String? = null,
+    val customTheme: CustomThemeConfig = CustomThemeConfig()
 )
 
 class MonolithViewModel(application: Application) : AndroidViewModel(application) {
@@ -96,6 +110,7 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
     private val repository = MonolithRepository(
         sessionDao = database.studySessionDao(),
         contactDao = database.trustedContactDao(),
+        badgeDao = database.focusBadgeDao(),
         lockStateStore = lockStateStore
     )
     private val shieldController = FocusShieldController(appContext)
@@ -104,6 +119,7 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
     private val _uiState = MutableStateFlow(MonolithUiState())
     val uiState: StateFlow<MonolithUiState> = _uiState.asStateFlow()
 
+    private val selectedWeekOffset = MutableStateFlow(0)
     private var breakEndEpochMillis: Long = 0L
     private var isFinalizingLock: Boolean = false
 
@@ -152,12 +168,13 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                             sessions = state.sessionHistory,
                             bonusXp = snapshot.bonusFocusXp,
                             dailyTargetMinutes = snapshot.dailyTargetMinutes,
+                            persistedBadges = state.persistedBadges,
                             nowMillis = now
                         )
                         state.copy(
                             activeLock = snapshot,
                             remainingMillis = snapshot.remainingMillis(now),
-                            strictnessMode = if (snapshot.isLocked) snapshot.strictnessMode else state.strictnessMode,
+                            strictnessMode = snapshot.strictnessMode,
                             noEmergencyEnd = snapshot.noEmergencyEnd,
                             allowMusicDuringLock = snapshot.allowMusicDuringLock,
                             allowCallsDuringLock = snapshot.allowCallsDuringLock,
@@ -169,10 +186,14 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                             activeSoundscape = snapshot.selectedSoundscape,
                             soundscapeGain = snapshot.ambientNoiseVolume,
                             dailyTargetMinutes = snapshot.dailyTargetMinutes,
+                            weeklyStudySummary = state.weeklyStudySummary.copy(
+                                dailyTargetMinutes = snapshot.dailyTargetMinutes.coerceAtLeast(15)
+                            ),
                             dopamineProfile = updatedProfile,
                             reminderSchedule = snapshot.reminderSchedule,
                             hasStudiedToday = studiedToday,
-                            nextReminderEpochMillis = nextTrigger
+                            nextReminderEpochMillis = nextTrigger,
+                            customTheme = snapshot.customTheme
                         )
                     }
                 }
@@ -182,6 +203,23 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repository.trustedContactsFlow.collectLatest { contacts ->
                 _uiState.update { it.copy(trustedContacts = contacts) }
+            }
+        }
+
+        viewModelScope.launch {
+            repository.unlockedBadgesFlow.collectLatest { savedBadges ->
+                _uiState.update { state ->
+                    val updatedProfile = DopamineEngine.computeProfile(
+                        sessions = state.sessionHistory,
+                        bonusXp = state.activeLock.bonusFocusXp,
+                        dailyTargetMinutes = state.dailyTargetMinutes,
+                        persistedBadges = savedBadges
+                    )
+                    state.copy(
+                        persistedBadges = savedBadges,
+                        dopamineProfile = updatedProfile
+                    )
+                }
             }
         }
 
@@ -203,11 +241,23 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                     schedule = current.reminderSchedule,
                     hasStudiedToday = studiedToday
                 )
+                val persistedSnapshot = repository.getUnlockedBadgesSnapshot()
                 val updatedProfile = DopamineEngine.computeProfile(
                     sessions = sessions,
                     bonusXp = current.activeLock.bonusFocusXp,
-                    dailyTargetMinutes = current.dailyTargetMinutes
+                    dailyTargetMinutes = current.dailyTargetMinutes,
+                    persistedBadges = persistedSnapshot
                 )
+                // Backfill any earned Focus Badges into Room (e.g., after upgrading from DB v1)
+                if (!isFinalizingLock && sessions.isNotEmpty()) {
+                    val missingBadges = DopamineEngine.collectNewlyUnlockedBadgeEntities(
+                        profile = updatedProfile,
+                        persistedBadges = persistedSnapshot
+                    )
+                    if (missingBadges.isNotEmpty()) {
+                        repository.persistNewlyUnlockedBadges(missingBadges)
+                    }
+                }
                 _uiState.update {
                     it.copy(
                         sessionHistory = sessions,
@@ -218,6 +268,28 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             }
+        }
+
+        // Reactive Room date-range query for the Weekly Study Summary bar chart
+        @OptIn(ExperimentalCoroutinesApi::class)
+        viewModelScope.launch {
+            selectedWeekOffset
+                .flatMapLatest { weekOffset ->
+                    val (startMillis, endMillis) = WeeklyStudyAggregator.weekRangeMillis(weekOffset)
+                    repository.observeSessionsInRange(startMillis, endMillis)
+                        .map { weekSessions -> weekOffset to weekSessions }
+                }
+                .collectLatest { (weekOffset, weekSessions) ->
+                    _uiState.update { state ->
+                        state.copy(
+                            weeklyStudySummary = WeeklyStudyAggregator.buildSummary(
+                                sessions = weekSessions,
+                                weekOffset = weekOffset,
+                                dailyTargetMinutes = state.dailyTargetMinutes
+                            )
+                        )
+                    }
+                }
         }
     }
 
@@ -240,6 +312,22 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             StudyVaultRuntimeBus.isOverlayActive.collectLatest { active ->
                 _uiState.update { it.copy(isOverlayActive = active) }
+            }
+        }
+        viewModelScope.launch {
+            StudyVaultRuntimeBus.pendingSessionSummary.collectLatest { summary ->
+                if (summary != null) {
+                    StudyVaultRuntimeBus.clearPendingSessionSummary()
+                    _uiState.update {
+                        it.copy(
+                            remainingMillis = 0L,
+                            isDeskDimMode = false,
+                            draftTasks = emptyList(),
+                            completedSummary = summary,
+                            permissionsStatus = shieldController.checkPermissionsStatus()
+                        )
+                    }
+                }
             }
         }
     }
@@ -288,8 +376,7 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 selectedPresetId = preset.id,
                 selectedMinutes = preset.durationMinutes,
-                selectedBreakMinutes = preset.breakMinutes,
-                strictnessMode = preset.suggestedMode
+                selectedBreakMinutes = preset.breakMinutes
             )
         }
     }
@@ -361,10 +448,25 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
 
     fun setDailyTargetMinutes(minutes: Int) {
         val clamped = minutes.coerceIn(15, 720)
-        _uiState.update { it.copy(dailyTargetMinutes = clamped) }
+        _uiState.update {
+            it.copy(
+                dailyTargetMinutes = clamped,
+                weeklyStudySummary = it.weeklyStudySummary.copy(dailyTargetMinutes = clamped)
+            )
+        }
         viewModelScope.launch {
             repository.updatePreferences(dailyTargetMinutes = clamped)
         }
+    }
+
+    fun shiftWeeklySummaryWeek(delta: Int) {
+        selectedWeekOffset.update { current ->
+            (current + delta).coerceIn(-52, 0)
+        }
+    }
+
+    fun jumpToCurrentWeek() {
+        selectedWeekOffset.value = 0
     }
 
     fun setStudyRemindersEnabled(enabled: Boolean) {
@@ -461,6 +563,13 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun updateCustomTheme(config: CustomThemeConfig) {
+        _uiState.update { it.copy(customTheme = config) }
+        viewModelScope.launch {
+            repository.updateCustomTheme(config)
+        }
+    }
+
     fun startStudyLock(partnerPin: String = "") {
         val state = _uiState.value
         if (state.activeLock.isLocked) return
@@ -535,7 +644,14 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
 
     fun verifyPartnerPinAndUnlock(enteredPin: String): Boolean {
         val snapshot = _uiState.value.activeLock
-        if (!snapshot.isLocked || snapshot.noEmergencyEnd || snapshot.partnerPinHash.isBlank()) return false
+        if (
+            !snapshot.isLocked ||
+            snapshot.noEmergencyEnd ||
+            snapshot.strictnessMode == StrictnessMode.IRONCLAD ||
+            snapshot.partnerPinHash.isBlank()
+        ) {
+            return false
+        }
         val matches = SecurityHashUtil.sha256(enteredPin) == snapshot.partnerPinHash
         if (matches) {
             emergencyUnlockConfirmed()
@@ -545,7 +661,9 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
 
     fun emergencyUnlockConfirmed() {
         val snapshot = _uiState.value.activeLock
-        if (!snapshot.isLocked || snapshot.noEmergencyEnd) return
+        if (!snapshot.isLocked || snapshot.noEmergencyEnd || snapshot.strictnessMode == StrictnessMode.IRONCLAD) {
+            return
+        }
         viewModelScope.launch {
             finalizeActiveLock(snapshot = snapshot, endedEarly = true)
         }
@@ -574,20 +692,27 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
             val tasksTotal = snapshot.tasks.size
 
             val beforeSessions = _uiState.value.sessionHistory
+            val persistedBadgesBefore = repository.getUnlockedBadgesSnapshot()
             val beforeProfile = DopamineEngine.computeProfile(
                 sessions = beforeSessions,
                 bonusXp = snapshot.bonusFocusXp,
                 dailyTargetMinutes = snapshot.dailyTargetMinutes,
+                persistedBadges = persistedBadgesBefore,
                 nowMillis = now
             )
 
+            val storedStrictness = if (snapshot.noEmergencyEnd) {
+                "ZERO_ESCAPE"
+            } else {
+                snapshot.strictnessMode.name
+            }
             val newSession = StudySessionEntity(
                 intention = snapshot.intention.ifBlank { "${snapshot.plannedMinutes}m Study Vault" },
                 startedAtMillis = snapshot.startEpochMillis,
                 completedAtMillis = now,
                 plannedMinutes = snapshot.plannedMinutes,
                 actualMinutes = actualMinutes,
-                strictnessMode = snapshot.strictnessMode.name,
+                strictnessMode = storedStrictness,
                 blockedNotificationsCount = blockedTotal,
                 leaveAttempts = snapshot.leaveAttempts,
                 completed = !endedEarly,
@@ -606,15 +731,33 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                 completedFullSession = !endedEarly,
                 streakDays = beforeProfile.currentStreakDays.coerceAtLeast(1)
             )
-            // Persist streak multiplier bonus separately so total XP reflects it permanently
-            if (xpBreakdown.streakBonusXp > 0) {
-                repository.addBonusFocusXp(xpBreakdown.streakBonusXp)
-            }
 
-            val afterProfile = DopamineEngine.computeProfile(
+            val candidateAfterProfile = DopamineEngine.computeProfile(
                 sessions = afterSessions,
                 bonusXp = snapshot.bonusFocusXp + xpBreakdown.streakBonusXp,
                 dailyTargetMinutes = snapshot.dailyTargetMinutes,
+                persistedBadges = persistedBadgesBefore,
+                nowMillis = now
+            )
+            val newlyQualifiedBadges = DopamineEngine.collectNewlyUnlockedBadgeEntities(
+                profile = candidateAfterProfile,
+                persistedBadges = persistedBadgesBefore,
+                nowMillis = now
+            )
+            val newlyPersistedBadges = repository.persistNewlyUnlockedBadges(newlyQualifiedBadges)
+            val badgeBonusXp = newlyPersistedBadges.sumOf { it.bonusXpAwarded }
+
+            val totalPersistedBonusDelta = xpBreakdown.streakBonusXp + badgeBonusXp
+            if (totalPersistedBonusDelta > 0) {
+                repository.addBonusFocusXp(totalPersistedBonusDelta)
+            }
+
+            val persistedBadgesAfter = persistedBadgesBefore + newlyPersistedBadges
+            val afterProfile = DopamineEngine.computeProfile(
+                sessions = afterSessions,
+                bonusXp = snapshot.bonusFocusXp + totalPersistedBonusDelta,
+                dailyTargetMinutes = snapshot.dailyTargetMinutes,
+                persistedBadges = persistedBadgesAfter,
                 nowMillis = now
             )
 
@@ -623,10 +766,7 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
             } else {
                 null
             }
-            val beforeUnlockedIds = beforeProfile.badges.filter { it.unlocked }.map { it.id }.toSet()
-            val newlyUnlockedTitles = afterProfile.badges
-                .filter { it.unlocked && it.id !in beforeUnlockedIds }
-                .map { it.title }
+            val newlyUnlockedTitles = newlyPersistedBadges.map { it.title }
 
             if (!endedEarly) {
                 RewardFeedbackPlayer.playCelebration(
@@ -645,8 +785,8 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                 leaveAttempts = snapshot.leaveAttempts,
                 endedEarly = endedEarly,
                 suggestedBreakMinutes = snapshot.breakMinutes,
-                earnedXp = xpBreakdown.totalXp,
-                xpBreakdownSummary = xpBreakdown.toReadableSummary(),
+                earnedXp = xpBreakdown.totalXp + badgeBonusXp,
+                xpBreakdownSummary = xpBreakdown.toReadableSummary(badgeBonusXp = badgeBonusXp),
                 streakDaysAfter = afterProfile.currentStreakDays,
                 leveledUpToRank = leveledUpTitle,
                 newlyUnlockedBadgeTitles = newlyUnlockedTitles,
@@ -658,6 +798,7 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                     remainingMillis = 0L,
                     isDeskDimMode = false,
                     draftTasks = emptyList(),
+                    persistedBadges = persistedBadgesAfter,
                     dopamineProfile = afterProfile,
                     completedSummary = summary,
                     permissionsStatus = shieldController.checkPermissionsStatus()
@@ -690,7 +831,8 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
             val updatedProfile = DopamineEngine.computeProfile(
                 sessions = state.sessionHistory,
                 bonusXp = updatedBonus,
-                dailyTargetMinutes = state.dailyTargetMinutes
+                dailyTargetMinutes = state.dailyTargetMinutes,
+                persistedBadges = state.persistedBadges
             )
             val rankUpTitle = if (updatedProfile.rank.level > beforeRank.level) {
                 "Lv.${updatedProfile.rank.level} ${updatedProfile.rank.title}"

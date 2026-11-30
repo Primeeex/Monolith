@@ -57,6 +57,10 @@ class LockStateStore(private val context: Context) {
         val FOCUS_QUOTE_TEXT = stringPreferencesKey("focus_quote_text")
         val FOCUS_QUOTE_AUTHOR = stringPreferencesKey("focus_quote_author")
         val FOCUS_QUOTE_TAG = stringPreferencesKey("focus_quote_tag")
+        val CUSTOM_THEME_ENABLED = booleanPreferencesKey("custom_theme_enabled")
+        val CUSTOM_THEME_PRIMARY = intPreferencesKey("custom_theme_primary")
+        val CUSTOM_THEME_SECONDARY = intPreferencesKey("custom_theme_secondary")
+        val CUSTOM_THEME_CANVAS = intPreferencesKey("custom_theme_canvas")
     }
 
     val snapshotFlow: Flow<ActiveLockSnapshot> = context.monolithDataStore.data.map { prefs ->
@@ -118,7 +122,13 @@ class LockStateStore(private val context: Context) {
             bonusFocusXp = (prefs[Keys.BONUS_FOCUS_XP] ?: 0).coerceAtLeast(0),
             focusQuoteText = prefs[Keys.FOCUS_QUOTE_TEXT] ?: "",
             focusQuoteAuthor = prefs[Keys.FOCUS_QUOTE_AUTHOR] ?: "",
-            focusQuoteTag = prefs[Keys.FOCUS_QUOTE_TAG] ?: ""
+            focusQuoteTag = prefs[Keys.FOCUS_QUOTE_TAG] ?: "",
+            customTheme = CustomThemeConfig(
+                enabled = prefs[Keys.CUSTOM_THEME_ENABLED] ?: false,
+                primaryColorArgb = prefs[Keys.CUSTOM_THEME_PRIMARY] ?: 0xFFF0A830.toInt(),
+                secondaryColorArgb = prefs[Keys.CUSTOM_THEME_SECONDARY] ?: 0xFF38C69A.toInt(),
+                canvasColorArgb = prefs[Keys.CUSTOM_THEME_CANVAS] ?: 0xFF0B0E11.toInt()
+            )
         )
     }
 
@@ -245,6 +255,15 @@ class LockStateStore(private val context: Context) {
             prefs[Keys.FOCUS_QUOTE_TEXT] = quote.text
             prefs[Keys.FOCUS_QUOTE_AUTHOR] = quote.author
             prefs[Keys.FOCUS_QUOTE_TAG] = quote.tag
+        }
+    }
+
+    suspend fun updateCustomTheme(config: CustomThemeConfig) {
+        context.monolithDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_THEME_ENABLED] = config.enabled
+            prefs[Keys.CUSTOM_THEME_PRIMARY] = config.primaryColorArgb
+            prefs[Keys.CUSTOM_THEME_SECONDARY] = config.secondaryColorArgb
+            prefs[Keys.CUSTOM_THEME_CANVAS] = config.canvasColorArgb
         }
     }
 

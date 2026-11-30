@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -34,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -43,12 +45,12 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
-private data class MathEquation(
+internal data class MathEquation(
     val prompt: String,
     val answer: Int
 )
 
-private fun generateMathEquation(stage: Int): MathEquation {
+internal fun generateMathEquation(stage: Int): MathEquation {
     return when (stage) {
         0 -> {
             val a = Random.nextInt(14, 38)
@@ -240,10 +242,38 @@ private fun FrictionMathGauntletDialog(
                         }
                     }
 
+                    val submitCurrentAnswer = {
+                        if (cooldownSeconds == 0 && answerInput.isNotBlank()) {
+                            val parsed = answerInput.trim().toIntOrNull()
+                            if (parsed == equation.answer) {
+                                val nextStage = stage + 1
+                                stage = nextStage
+                                answerInput = ""
+                                feedback = null
+                                if (nextStage < 3) {
+                                    equation = generateMathEquation(nextStage)
+                                }
+                            } else {
+                                cooldownSeconds = 8
+                                stage = 0
+                                answerInput = ""
+                                equation = generateMathEquation(0)
+                                feedback = "Wrong answer — streak reset to 1/3 (8s cooldown)."
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = answerInput,
                         onValueChange = { raw ->
-                            answerInput = raw.filter { it.isDigit() || it == '-' }.take(6)
+                            val cleaned = buildString {
+                                raw.forEachIndexed { idx, c ->
+                                    if (c.isDigit() || (c == '-' && idx == 0 && isEmpty())) {
+                                        append(c)
+                                    }
+                                }
+                            }.take(6)
+                            answerInput = cleaned
                             feedback = null
                         },
                         enabled = cooldownSeconds == 0,
@@ -253,7 +283,13 @@ private fun FrictionMathGauntletDialog(
                             )
                         },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { submitCurrentAnswer() }
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("friction_math_input")
@@ -327,10 +363,11 @@ private fun FrictionMathGauntletDialog(
                                 equation = generateMathEquation(nextStage)
                             }
                         } else {
-                            cooldownSeconds = 12
+                            cooldownSeconds = 8
+                            stage = 0
                             answerInput = ""
-                            equation = generateMathEquation(stage)
-                            feedback = "Wrong answer — 12s cooldown penalty."
+                            equation = generateMathEquation(0)
+                            feedback = "Wrong answer — streak reset to 1/3 (8s cooldown)."
                         }
                     },
                     enabled = cooldownSeconds == 0 && answerInput.isNotBlank(),

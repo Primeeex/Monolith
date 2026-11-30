@@ -11,6 +11,13 @@ interface StudySessionDao {
     @Query("SELECT * FROM study_sessions ORDER BY completedAtMillis DESC")
     fun getAllSessions(): Flow<List<StudySessionEntity>>
 
+    @Query(
+        "SELECT * FROM study_sessions " +
+            "WHERE completedAtMillis >= :startMillis AND completedAtMillis < :endMillis " +
+            "ORDER BY completedAtMillis ASC"
+    )
+    fun getSessionsInRange(startMillis: Long, endMillis: Long): Flow<List<StudySessionEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSession(session: StudySessionEntity): Long
 
@@ -31,4 +38,19 @@ interface TrustedContactDao {
 
     @Query("DELETE FROM trusted_contacts WHERE id = :id")
     suspend fun deleteContactById(id: Long)
+}
+
+@Dao
+interface FocusBadgeDao {
+    @Query("SELECT * FROM focus_badges ORDER BY unlockedAtMillis DESC")
+    fun getAllUnlockedBadges(): Flow<List<FocusBadgeEntity>>
+
+    @Query("SELECT * FROM focus_badges")
+    suspend fun getUnlockedBadgesSnapshot(): List<FocusBadgeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertUnlockedBadges(badges: List<FocusBadgeEntity>): List<Long>
+
+    @Query("SELECT COUNT(*) FROM focus_badges")
+    fun observeUnlockedCount(): Flow<Int>
 }

@@ -9,7 +9,13 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.example.data.LockStateStore
 import com.example.data.NowPlayingInfo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Closes/dismisses distracting notifications while a study lock is active,
@@ -18,6 +24,7 @@ import com.example.data.NowPlayingInfo
  */
 class StudyNotificationBlockerService : NotificationListenerService() {
 
+    private val listenerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var mediaSessionManager: MediaSessionManager? = null
     private var trackedController: MediaController? = null
 
@@ -50,6 +57,16 @@ class StudyNotificationBlockerService : NotificationListenerService() {
 
         if (StudyVaultRuntimeBus.isLockActive.value) {
             sweepActiveDistractions()
+        } else {
+            // Re-sync lock state from persistent storage if the process restarted while sealed
+            listenerScope.launch {
+                val active = runCatching {
+                    LockStateStore(applicationContext).getSnapshot().isStillActive()
+                }.getOrDefault(false)
+                if (active) {
+                    StudyVaultRuntimeBus.setLockActive(true)
+                }
+            }
         }
     }
 
@@ -63,6 +80,7 @@ class StudyNotificationBlockerService : NotificationListenerService() {
         super.onDestroy()
         StudyVaultRuntimeBus.sweepNotificationsAction = null
         detachMediaCallbacks()
+        listenerScope.cancel()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -70,12 +88,7 @@ class StudyNotificationBlockerService : NotificationListenerService() {
         if (sbn == null) return
         if (!StudyVaultRuntimeBus.isLockActive.value) return
 
-        val category = sbn.notification?.category
-        val pkg = sbn.packageName
-        val isCallAlert = category == Notification.CATEGORY_CALL ||
-            pkg.contains("incallui", ignoreCase = true) ||
-            (pkg.contains("dialer", ignoreCase = true) && sbn.notification?.fullScreenIntent != null)
-        if (isCallAlert) {
+        if (isCallNotification(sbn)) {
             StudyVaultRuntimeBus.setIncomingCallDetected(true)
             return
         }
@@ -89,6 +102,25 @@ class StudyNotificationBlockerService : NotificationListenerService() {
                 timestampMillis = sbn.postTime
             )
         }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        super.onNotificationRemoved(sbn)
+        if (sbn == null) return
+        if (isCallNotification(sbn)) {
+            StudyVaultRuntimeBus.setIncomingCallDetected(false)
+            if (StudyVaultRuntimeBus.isLockActive.value && StudyVaultRuntimeBus.isOverlayActive.value) {
+                StudyOverlayLockService.restoreFullOverlay(applicationContext)
+            }
+        }
+    }
+
+    private fun isCallNotification(sbn: StatusBarNotification): Boolean {
+        val category = sbn.notification?.category
+        val pkg = sbn.packageName
+        return category == Notification.CATEGORY_CALL ||
+            pkg.contains("incallui", ignoreCase = true) ||
+            (pkg.contains("dialer", ignoreCase = true) && sbn.notification?.fullScreenIntent != null)
     }
 
     private fun sweepActiveDistractions() {

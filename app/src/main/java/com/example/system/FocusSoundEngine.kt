@@ -24,6 +24,7 @@ class FocusSoundEngine {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var playbackJob: Job? = null
+    @Volatile
     private var audioTrack: AudioTrack? = null
 
     @Volatile
@@ -101,9 +102,10 @@ class FocusSoundEngine {
             var dropEnv = 0.0
             var dropPan = 0.5
 
-            runCatching { track.play() }
+            try {
+                runCatching { track.play() }
 
-            while (isActive) {
+                while (isActive) {
                 val activeGain = gain.toDouble()
                 for (i in 0 until bufferFrames) {
                     if (fadeRamp < 1.0) fadeRamp = (fadeRamp + 0.0006).coerceAtMost(1.0)
@@ -205,26 +207,25 @@ class FocusSoundEngine {
                 if (written < 0) break
             }
 
-            runCatching {
-                track.pause()
-                track.flush()
-                track.release()
-            }
-            if (audioTrack === track) {
-                audioTrack = null
+            } finally {
+                runCatching {
+                    track.pause()
+                    track.flush()
+                    track.release()
+                }
+                if (audioTrack === track) {
+                    audioTrack = null
+                }
             }
         }
     }
 
     fun stop() {
         currentType = SoundscapeType.OFF
+        val trackToStop = audioTrack
         playbackJob?.cancel()
         playbackJob = null
-        runCatching {
-            audioTrack?.pause()
-            audioTrack?.flush()
-            audioTrack?.release()
-        }
-        audioTrack = null
+        // Unblock any in-flight AudioTrack.write(); actual release happens exclusively in the coroutine finally block.
+        runCatching { trackToStop?.stop() }
     }
 }

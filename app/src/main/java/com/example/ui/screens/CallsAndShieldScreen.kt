@@ -54,7 +54,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.CallAllowPolicy
+import com.example.data.CustomThemeConfig
 import com.example.ui.MonolithUiState
+import com.example.ui.components.CustomThemePickerCard
 
 @Composable
 fun CallsAndShieldScreen(
@@ -63,6 +65,7 @@ fun CallsAndShieldScreen(
     onToggleOverlayLock: (Boolean) -> Unit,
     onTogglePinScreen: (Boolean) -> Unit,
     onToggleKeepScreenOn: (Boolean) -> Unit,
+    onUpdateCustomTheme: (CustomThemeConfig) -> Unit,
     onAddContact: (name: String, phone: String, relationship: String) -> Unit,
     onDeleteContact: (Long) -> Unit,
     onOpenOverlaySettings: () -> Unit,
@@ -91,7 +94,7 @@ fun CallsAndShieldScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Configure Android lock protection, notification muting, and VIP call contacts.",
+                    text = "Configure Android lock protection, custom theme colors, notification muting, and VIP call contacts.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -107,7 +110,7 @@ fun CallsAndShieldScreen(
 
                 PermissionDiagnosticCard(
                     title = "Display Over Other Apps (Overlay Lock)",
-                    description = "Keeps the primary Monolith study lock screen on top of all other apps with media controls, call mode, and an emergency End Study button.",
+                    description = "Keeps the primary Monolith study lock screen on top of all other apps with media controls, call mode, and strictness enforcement (Ironclad, Friction Guard, Partner PIN, or Zero-Escape).",
                     isArmed = uiState.permissionsStatus.hasOverlayPermission,
                     actionLabel = if (uiState.permissionsStatus.hasOverlayPermission) {
                         "Configured"
@@ -257,6 +260,12 @@ fun CallsAndShieldScreen(
                     }
                 }
             }
+
+            // Section 2.5: Custom Theme Studio (Color Picker)
+            CustomThemePickerCard(
+                customTheme = uiState.customTheme,
+                onUpdateCustomTheme = onUpdateCustomTheme
+            )
 
             // Section 3: Incoming Calls Policy
             Surface(

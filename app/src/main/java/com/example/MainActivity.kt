@@ -87,7 +87,10 @@ class MainActivity : ComponentActivity() {
                 SoundscapeType.OFF
             }
 
-            MonolithTheme(environment = activeEnvironment) {
+            MonolithTheme(
+                environment = activeEnvironment,
+                customTheme = uiState.customTheme
+            ) {
 
                 val postNotifLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
@@ -211,9 +214,18 @@ private fun MonolithAppShell(
         LockVaultScreen(
             uiState = uiState,
             onBackBlocked = {
-                viewModel.showTransientBanner(
-                    "Locked until session finishes. Calls & music remain open."
-                )
+                val active = uiState.activeLock
+                val exceptionsNote = when {
+                    active.allowCallsDuringLock && active.allowMusicDuringLock ->
+                        "Calls & music remain open."
+                    active.allowCallsDuringLock ->
+                        "Phone calls remain open."
+                    active.allowMusicDuringLock ->
+                        "Music controls remain open."
+                    else ->
+                        "Total silence until timer reaches 00:00."
+                }
+                viewModel.showTransientBanner("Locked until session finishes. $exceptionsNote")
             },
             onRequestPinScreen = onRequestPinScreen,
             onLaunchOverlayLock = viewModel::launchOverlayLockNow,
@@ -379,6 +391,7 @@ private fun UnlockedTabContent(
                 onSelectSoundscape = viewModel::selectSoundscape,
                 onUpdateSoundscapeGain = viewModel::updateSoundscapeGain,
                 onOpenOverlaySettings = viewModel::openOverlayPermissionSettings,
+                onToggleOverlayLock = viewModel::setOverlayLockEnabled,
                 onOpenDndSettings = viewModel::openDndSettings,
                 onOpenNotificationListenerSettings = viewModel::openNotificationListenerSettings,
                 onTogglePinScreen = viewModel::setPinScreenEnabled,
@@ -394,6 +407,7 @@ private fun UnlockedTabContent(
                 onToggleOverlayLock = viewModel::setOverlayLockEnabled,
                 onTogglePinScreen = viewModel::setPinScreenEnabled,
                 onToggleKeepScreenOn = viewModel::setKeepScreenOn,
+                onUpdateCustomTheme = viewModel::updateCustomTheme,
                 onAddContact = viewModel::addTrustedContact,
                 onDeleteContact = viewModel::deleteTrustedContact,
                 onOpenOverlaySettings = viewModel::openOverlayPermissionSettings,
@@ -402,7 +416,12 @@ private fun UnlockedTabContent(
                 onRequestPostNotifications = onRequestPostNotifications
             )
 
-            MainTab.INSIGHTS -> InsightsScreen(uiState = uiState)
+            MainTab.INSIGHTS -> InsightsScreen(
+                uiState = uiState,
+                onPreviousWeek = { viewModel.shiftWeeklySummaryWeek(-1) },
+                onNextWeek = { viewModel.shiftWeeklySummaryWeek(1) },
+                onResetCurrentWeek = viewModel::jumpToCurrentWeek
+            )
         }
     }
 }

@@ -29,12 +29,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forest
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
@@ -65,6 +67,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -137,6 +140,8 @@ fun OverlayLockScreenContent(
     }
 
     var showEmergencyDrawer by remember { mutableStateOf(false) }
+    val isUnbypassable = state.snapshot.noEmergencyEnd ||
+        state.snapshot.strictnessMode == StrictnessMode.IRONCLAD
 
     val totalMillis = (state.snapshot.endEpochMillis - state.snapshot.startEpochMillis).coerceAtLeast(1L)
     val rawProgress = (1f - (state.remainingMillis.toFloat() / totalMillis.toFloat())).coerceIn(0f, 1f)
@@ -208,14 +213,14 @@ fun OverlayLockScreenContent(
             ) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = if (state.snapshot.noEmergencyEnd) {
+                    color = if (isUnbypassable) {
                         MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f)
                     } else {
                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
                     },
                     border = BorderStroke(
                         1.dp,
-                        if (state.snapshot.noEmergencyEnd) {
+                        if (isUnbypassable) {
                             MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
                         } else {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
@@ -228,9 +233,9 @@ fun OverlayLockScreenContent(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = if (state.snapshot.noEmergencyEnd) Icons.Default.Shield else Icons.Default.Layers,
+                            imageVector = if (isUnbypassable) Icons.Default.Shield else Icons.Default.Layers,
                             contentDescription = null,
-                            tint = if (state.snapshot.noEmergencyEnd) {
+                            tint = if (isUnbypassable) {
                                 MaterialTheme.colorScheme.error
                             } else {
                                 MaterialTheme.colorScheme.primary
@@ -238,13 +243,13 @@ fun OverlayLockScreenContent(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (state.snapshot.noEmergencyEnd) {
-                                "ZERO-ESCAPE LOCK"
-                            } else {
-                                "MONOLITH OVERLAY LOCK"
+                            text = when {
+                                state.snapshot.noEmergencyEnd -> "ZERO-ESCAPE LOCK"
+                                state.snapshot.strictnessMode == StrictnessMode.IRONCLAD -> "IRONCLAD SEAL"
+                                else -> "MONOLITH OVERLAY LOCK"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (state.snapshot.noEmergencyEnd) {
+                            color = if (isUnbypassable) {
                                 MaterialTheme.colorScheme.error
                             } else {
                                 MaterialTheme.colorScheme.primary
@@ -664,8 +669,8 @@ fun OverlayLockScreenContent(
                 }
             }
 
-            // Zero-Escape Seal vs Emergency End Study
-            if (state.snapshot.noEmergencyEnd) {
+            // Zero-Escape / Ironclad Unbypassable Seal vs Emergency Override
+            if (isUnbypassable) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
@@ -680,14 +685,18 @@ fun OverlayLockScreenContent(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Lock,
+                            imageVector = Icons.Default.Shield,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "NO EMERGENCY EXIT • SEALED UNTIL $unlockTime",
+                            text = if (state.snapshot.noEmergencyEnd) {
+                                "NO EMERGENCY EXIT • SEALED UNTIL $unlockTime"
+                            } else {
+                                "IRONCLAD SEAL • NO EARLY EXIT UNTIL $unlockTime"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -712,13 +721,21 @@ fun OverlayLockScreenContent(
                             .testTag("overlay_emergency_end_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.PowerSettingsNew,
+                            imageVector = if (state.snapshot.strictnessMode == StrictnessMode.PARTNER_PIN) {
+                                Icons.Default.Key
+                            } else {
+                                Icons.Default.PowerSettingsNew
+                            },
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Emergency End Study",
+                            text = when (state.snapshot.strictnessMode) {
+                                StrictnessMode.FRICTION_GUARD -> "Emergency Override (3-Math + 5s Hold)"
+                                StrictnessMode.PARTNER_PIN -> "Unlock with Partner PIN"
+                                StrictnessMode.IRONCLAD -> "Ironclad Sealed"
+                            },
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -793,16 +810,30 @@ private fun EmergencyEndStudyInlineCard(
     onConfirmEnd: () -> Unit,
     onCancel: () -> Unit
 ) {
+    if (strictnessMode == StrictnessMode.IRONCLAD) return
+
+    var stage by remember { mutableIntStateOf(0) } // 0, 1, 2 = math; 3 = 5s hold
+    var equation by remember { mutableStateOf(generateMathEquation(0)) }
+    var answerInput by remember { mutableStateOf("") }
+    var cooldownSeconds by remember { mutableIntStateOf(0) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+
     var isHolding by remember { mutableStateOf(false) }
     var holdProgress by remember { mutableFloatStateOf(0f) }
+
     var pinInput by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
 
-    val holdDurationMillis = if (strictnessMode == StrictnessMode.IRONCLAD) 5000L else 3000L
+    LaunchedEffect(cooldownSeconds) {
+        if (cooldownSeconds > 0) {
+            delay(1000L)
+            cooldownSeconds -= 1
+        }
+    }
 
-    LaunchedEffect(isHolding) {
-        if (isHolding && strictnessMode != StrictnessMode.PARTNER_PIN) {
-            val steps = (holdDurationMillis / 100L).toInt().coerceAtLeast(10)
+    LaunchedEffect(isHolding, stage) {
+        if (strictnessMode == StrictnessMode.FRICTION_GUARD && stage == 3 && isHolding) {
+            val steps = 50 // 5 full seconds
             for (i in 1..steps) {
                 if (!isHolding) break
                 delay(100L)
@@ -818,9 +849,11 @@ private fun EmergencyEndStudyInlineCard(
 
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.94f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-        modifier = Modifier.fillMaxWidth()
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.75f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("overlay_emergency_challenge_card")
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -832,13 +865,19 @@ private fun EmergencyEndStudyInlineCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Emergency End Study",
+                    text = when {
+                        strictnessMode == StrictnessMode.PARTNER_PIN -> "Partner PIN Required"
+                        stage < 3 -> "Friction Guard (${stage + 1}/3)"
+                        else -> "Final 5-Second Hold"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.error
                 )
                 IconButton(
                     onClick = onCancel,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("overlay_cancel_emergency_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
@@ -852,22 +891,38 @@ private fun EmergencyEndStudyInlineCard(
                 Text(
                     text = "Enter your study partner's secret PIN to unlock early.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedTextField(
-                    value = pinInput,
-                    onValueChange = {
-                        pinInput = it.filter { c -> c.isDigit() }.take(6)
-                        pinError = null
-                    },
-                    label = { Text("Partner PIN") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.background,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("overlay_partner_pin_input")
-                )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (pinInput.isEmpty()) "••••" else "•".repeat(pinInput.length),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 26.sp,
+                            letterSpacing = 6.sp,
+                            color = if (pinInput.isEmpty()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                        )
+                    }
+                }
+
                 pinError?.let {
                     Text(
                         text = it,
@@ -875,18 +930,43 @@ private fun EmergencyEndStudyInlineCard(
                         color = MaterialTheme.colorScheme.error
                     )
                 }
+
+                OverlayNumericKeypad(
+                    enabled = true,
+                    leftKeyLabel = "CLR",
+                    onDigit = { digit ->
+                        if (pinInput.length < 6) {
+                            pinInput += digit
+                            pinError = null
+                        }
+                    },
+                    onLeftKey = {
+                        pinInput = ""
+                        pinError = null
+                    },
+                    onBackspace = {
+                        if (pinInput.isNotEmpty()) {
+                            pinInput = pinInput.dropLast(1)
+                            pinError = null
+                        }
+                    }
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    TextButton(onClick = onCancel) { Text("Stay Locked") }
+                    TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier.height(48.dp)
+                    ) { Text("Stay Locked") }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
                             if (onVerifyPartnerPin(pinInput)) {
                                 onConfirmEnd()
                             } else {
-                                pinError = "Incorrect PIN."
+                                pinError = "Incorrect PIN. Stay locked in."
                                 pinInput = ""
                             }
                         },
@@ -895,15 +975,164 @@ private fun EmergencyEndStudyInlineCard(
                             containerColor = MaterialTheme.colorScheme.error,
                             contentColor = MaterialTheme.colorScheme.onError
                         ),
-                        modifier = Modifier.testTag("overlay_verify_pin_button")
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("overlay_verify_pin_button")
                     ) {
                         Text("Unlock Now")
                     }
                 }
-            } else {
-                val seconds = (holdDurationMillis / 1000L).toInt()
+            } else if (stage < 3) {
+                // Friction Guard: 3 mental math problems in a row
                 Text(
-                    text = "Press and hold continuously for $seconds seconds to end your study session early and remove the lock screen.",
+                    text = "Impulse check: solve 3 mental math problems in a row without mistakes, then hold for 5s.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.background,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp, horizontal = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = equation.prompt,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("overlay_math_equation_text")
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                1.dp,
+                                if (cooldownSeconds > 0) {
+                                    MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("overlay_math_answer_readout")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = when {
+                                        cooldownSeconds > 0 -> "Cooldown: ${cooldownSeconds}s"
+                                        answerInput.isEmpty() -> "Tap keypad below"
+                                        else -> answerInput
+                                    },
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = if (answerInput.isEmpty() || cooldownSeconds > 0) 15.sp else 22.sp,
+                                    color = when {
+                                        cooldownSeconds > 0 -> MaterialTheme.colorScheme.error
+                                        answerInput.isEmpty() -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                feedback?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                OverlayNumericKeypad(
+                    enabled = cooldownSeconds == 0,
+                    leftKeyLabel = "−",
+                    onDigit = { digit ->
+                        if (answerInput.length < 6) {
+                            answerInput += digit
+                            feedback = null
+                        }
+                    },
+                    onLeftKey = {
+                        answerInput = if (answerInput.startsWith("-")) {
+                            answerInput.drop(1)
+                        } else if (answerInput.length < 6) {
+                            "-$answerInput"
+                        } else {
+                            answerInput
+                        }
+                        feedback = null
+                    },
+                    onBackspace = {
+                        if (answerInput.isNotEmpty()) {
+                            answerInput = answerInput.dropLast(1)
+                            feedback = null
+                        }
+                    }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Return to Study")
+                    }
+                    Button(
+                        onClick = {
+                            val parsed = answerInput.trim().toIntOrNull()
+                            if (parsed == equation.answer) {
+                                val nextStage = stage + 1
+                                stage = nextStage
+                                answerInput = ""
+                                feedback = null
+                                if (nextStage < 3) {
+                                    equation = generateMathEquation(nextStage)
+                                }
+                            } else {
+                                cooldownSeconds = 8
+                                stage = 0
+                                answerInput = ""
+                                equation = generateMathEquation(0)
+                                feedback = "Wrong answer — streak reset to 1/3 (8s cooldown)."
+                            }
+                        },
+                        enabled = cooldownSeconds == 0 && answerInput.isNotBlank() && answerInput != "-",
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("overlay_math_check_button")
+                    ) {
+                        Text("Check (${stage + 1}/3)")
+                    }
+                }
+            } else {
+                // Friction Guard Stage 3: Final 5-second continuous hold
+                Text(
+                    text = "All 3 solved! Press and hold continuously for 5 full seconds to end your study session early.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -913,15 +1142,15 @@ private fun EmergencyEndStudyInlineCard(
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp))
                 )
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .height(54.dp)
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onPress = {
@@ -938,12 +1167,126 @@ private fun EmergencyEndStudyInlineCard(
                             text = if (isHolding) {
                                 "RELEASING LOCK... ${(holdProgress * 100).toInt()}%"
                             } else {
-                                "PRESS & HOLD ${seconds}s TO END STUDY"
+                                "PRESS & HOLD 5s TO END STUDY"
                             },
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onError
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlayNumericKeypad(
+    enabled: Boolean,
+    leftKeyLabel: String,
+    onDigit: (String) -> Unit,
+    onLeftKey: () -> Unit,
+    onBackspace: () -> Unit
+) {
+    val rows = listOf(
+        listOf("1", "2", "3"),
+        listOf("4", "5", "6"),
+        listOf("7", "8", "9")
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        rows.forEach { rowDigits ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rowDigits.forEach { digit ->
+                    Surface(
+                        onClick = { if (enabled) onDigit(digit) },
+                        enabled = enabled,
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("overlay_keypad_$digit")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = digit,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                onClick = { if (enabled) onLeftKey() },
+                enabled = enabled,
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("overlay_keypad_left")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = leftKeyLabel,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Surface(
+                onClick = { if (enabled) onDigit("0") },
+                enabled = enabled,
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("overlay_keypad_0")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "0",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            Surface(
+                onClick = { if (enabled) onBackspace() },
+                enabled = enabled,
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("overlay_keypad_backspace")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Backspace,
+                        contentDescription = "Backspace",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }

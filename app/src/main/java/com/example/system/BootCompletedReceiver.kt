@@ -46,6 +46,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     if (snapshot.overlayLockEnabled && shield.canDrawOverlays()) {
                         StudyOverlayLockService.start(appContext)
                     }
+                } else if (isBoot && snapshot.isLocked && !snapshot.isStillActive()) {
+                    // Lock expired while the device was powered off — restore DND so it doesn't stay stuck on
+                    FocusShieldController(appContext).restoreDnd(snapshot.previousInterruptionFilter)
                 }
 
                 if (snapshot.reminderSchedule.enabled) {

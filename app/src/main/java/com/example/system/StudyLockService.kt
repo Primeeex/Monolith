@@ -130,6 +130,7 @@ class StudyLockService : Service() {
                     soundEngine.stop()
                     StudyVaultRuntimeBus.setLockActive(false)
                     StudyOverlayLockService.stop(applicationContext)
+                    postSessionCompletedNotification(snapshot.plannedMinutes)
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     break
@@ -139,7 +140,9 @@ class StudyLockService : Service() {
                     NOTIFICATION_ID_LOCK,
                     buildStatusNotification(
                         remainingText = formatDuration(remaining),
-                        intention = snapshot.intention
+                        intention = snapshot.intention,
+                        allowCalls = snapshot.allowCallsDuringLock,
+                        allowMusic = snapshot.allowMusicDuringLock
                     )
                 )
                 delay(5000L)
@@ -172,7 +175,35 @@ class StudyLockService : Service() {
         nm.notify(NOTIFICATION_ID_RETURN, alert)
     }
 
-    private fun buildStatusNotification(remainingText: String, intention: String): Notification {
+    private fun postSessionCompletedNotification(plannedMinutes: Int) {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            this,
+            103,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_GUARD_ALERT)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("Study Lock Complete (${plannedMinutes}m)")
+            .setContentText("Your phone is unlocked! Tap to claim your Focus XP & Mystery Spark.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFICATION_ID_COMPLETE, notification)
+    }
+
+    private fun buildStatusNotification(
+        remainingText: String,
+        intention: String,
+        allowCalls: Boolean = true,
+        allowMusic: Boolean = true
+    ): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
@@ -183,10 +214,16 @@ class StudyLockService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val exceptionsNote = when {
+            allowCalls && allowMusic -> "Calls & music permitted"
+            allowCalls -> "Calls permitted"
+            allowMusic -> "Music permitted"
+            else -> "Total silence"
+        }
         val subtitle = if (intention.isNotBlank()) {
             "$remainingText left • $intention"
         } else {
-            "$remainingText remaining • Calls & music permitted"
+            "$remainingText remaining • $exceptionsNote"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_LOCK_STATUS)
@@ -248,6 +285,7 @@ class StudyLockService : Service() {
         private const val CHANNEL_GUARD_ALERT = "monolith_guard_alert"
         private const val NOTIFICATION_ID_LOCK = 4101
         private const val NOTIFICATION_ID_RETURN = 4102
+        private const val NOTIFICATION_ID_COMPLETE = 4103
 
         const val ACTION_START = "com.example.action.LOCK_START"
         const val ACTION_STOP = "com.example.action.LOCK_STOP"

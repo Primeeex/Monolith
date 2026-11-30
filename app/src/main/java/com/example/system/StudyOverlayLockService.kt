@@ -23,10 +23,13 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
+import com.example.data.DopamineEngine
 import com.example.data.LockStateStore
 import com.example.data.MonolithDatabase
 import com.example.data.SecurityHashUtil
+import com.example.data.SessionSummaryDialogState
 import com.example.data.SoundscapeType
+import com.example.data.StrictnessMode
 import com.example.data.StudyQuoteLibrary
 import com.example.data.StudySessionEntity
 import com.example.ui.components.OverlayLockScreenContent
@@ -40,6 +43,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -91,6 +95,8 @@ class StudyOverlayLockService : Service() {
             }
 
             ACTION_RESTORE_FULL -> {
+                StudyVaultRuntimeBus.isPermittedCallActive.set(false)
+                StudyVaultRuntimeBus.setIncomingCallDetected(false)
                 switchOverlayWindowMode(minimizedForCall = false)
                 return START_STICKY
             }
@@ -150,7 +156,10 @@ class StudyOverlayLockService : Service() {
                 } else {
                     SoundscapeType.OFF
                 }
-                MonolithTheme(environment = activeEnvironment) {
+                MonolithTheme(
+                    environment = activeEnvironment,
+                    customTheme = state.snapshot.customTheme
+                ) {
                     OverlayLockScreenContent(
                         state = state,
                         onTogglePlayPause = {
@@ -208,6 +217,7 @@ class StudyOverlayLockService : Service() {
                         onOpenPhoneDialer = { openDialerFromOverlay() },
                         onRestoreFullOverlay = {
                             StudyVaultRuntimeBus.isPermittedCallActive.set(false)
+                            StudyVaultRuntimeBus.setIncomingCallDetected(false)
                             switchOverlayWindowMode(minimizedForCall = false)
                         },
                         onRefreshQuote = {
@@ -219,15 +229,17 @@ class StudyOverlayLockService : Service() {
                             }
                         },
                         onVerifyPartnerPin = { pin ->
-                            if (state.snapshot.noEmergencyEnd) {
+                            val snap = overlayUiState.value.snapshot
+                            if (snap.noEmergencyEnd || snap.strictnessMode == StrictnessMode.IRONCLAD) {
                                 false
                             } else {
-                                val expectedHash = overlayUiState.value.snapshot.partnerPinHash
+                                val expectedHash = snap.partnerPinHash
                                 expectedHash.isNotBlank() && SecurityHashUtil.sha256(pin) == expectedHash
                             }
                         },
                         onConfirmEmergencyEndStudy = {
-                            if (!overlayUiState.value.snapshot.noEmergencyEnd) {
+                            val snap = overlayUiState.value.snapshot
+                            if (!snap.noEmergencyEnd && snap.strictnessMode != StrictnessMode.IRONCLAD) {
                                 endStudySessionFromOverlay(endedEarly = true)
                             }
                         }
@@ -306,17 +318,23 @@ class StudyOverlayLockService : Service() {
             }
         } else {
             @Suppress("DEPRECATION")
+            val fullFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                if (overlayUiState.value.snapshot.keepScreenOn) {
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                } else {
+                    0
+                }
             WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
                 windowType,
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
+                fullFlags,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.CENTER
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     layoutInDisplayCutoutMode =
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -334,6 +352,7 @@ class StudyOverlayLockService : Service() {
                         teardownOverlayAndStop()
                         return@collectLatest
                     }
+                    val keepScreenChanged = overlayUiState.value.snapshot.keepScreenOn != snapshot.keepScreenOn
                     overlayUiState.update {
                         it.copy(
                             snapshot = snapshot,
@@ -342,6 +361,13 @@ class StudyOverlayLockService : Service() {
                             activeSoundscape = snapshot.selectedSoundscape,
                             ambientVolume = snapshot.ambientNoiseVolume
                         )
+                    }
+                    if (keepScreenChanged && !overlayUiState.value.isMinimizedForCall) {
+                        overlayView?.let { view ->
+                            runCatching {
+                                windowManager.updateViewLayout(view, buildWindowParams(minimizedForCall = false))
+                            }
+                        }
                     }
                 }
             }
@@ -424,23 +450,126 @@ class StudyOverlayLockService : Service() {
                         ceil(elapsedMillis / 60_000.0).toInt().coerceAtLeast(1)
                     }
 
+                    val blockedTotal = StudyVaultRuntimeBus.totalBlockedCount.value
+                    val caughtList = StudyVaultRuntimeBus.caughtNotifications.value
+                    val tasksDone = snapshot.tasks.count { it.completed }
+                    val tasksTotal = snapshot.tasks.size
+                    val storedStrictness = if (snapshot.noEmergencyEnd) {
+                        "ZERO_ESCAPE"
+                    } else {
+                        snapshot.strictnessMode.name
+                    }
+
                     val db = MonolithDatabase.getInstance(applicationContext)
-                    db.studySessionDao().insertSession(
-                        StudySessionEntity(
-                            intention = snapshot.intention.ifBlank { "${snapshot.plannedMinutes}m Study Vault" },
-                            startedAtMillis = snapshot.startEpochMillis,
-                            completedAtMillis = now,
-                            plannedMinutes = snapshot.plannedMinutes,
-                            actualMinutes = actualMinutes,
-                            strictnessMode = if (snapshot.noEmergencyEnd) "ZERO_ESCAPE" else snapshot.strictnessMode.name,
-                            blockedNotificationsCount = StudyVaultRuntimeBus.totalBlockedCount.value,
+                    val beforeSessions = runCatching {
+                        db.studySessionDao().getAllSessions().first()
+                    }.getOrDefault(emptyList())
+                    val persistedBadgesBefore = runCatching {
+                        db.focusBadgeDao().getUnlockedBadgesSnapshot()
+                    }.getOrDefault(emptyList())
+                    val beforeProfile = DopamineEngine.computeProfile(
+                        sessions = beforeSessions,
+                        bonusXp = snapshot.bonusFocusXp,
+                        dailyTargetMinutes = snapshot.dailyTargetMinutes,
+                        persistedBadges = persistedBadgesBefore,
+                        nowMillis = now
+                    )
+
+                    val newSession = StudySessionEntity(
+                        intention = snapshot.intention.ifBlank { "${snapshot.plannedMinutes}m Study Vault" },
+                        startedAtMillis = snapshot.startEpochMillis,
+                        completedAtMillis = now,
+                        plannedMinutes = snapshot.plannedMinutes,
+                        actualMinutes = actualMinutes,
+                        strictnessMode = storedStrictness,
+                        blockedNotificationsCount = blockedTotal,
+                        leaveAttempts = snapshot.leaveAttempts,
+                        completed = !endedEarly,
+                        tasksCompleted = tasksDone,
+                        tasksTotal = tasksTotal
+                    )
+
+                    val xpBreakdown = DopamineEngine.computeSessionXp(
+                        actualMinutes = actualMinutes,
+                        strictnessModeName = storedStrictness,
+                        noEmergencyEnd = snapshot.noEmergencyEnd,
+                        tasksCompleted = tasksDone,
+                        completedFullSession = !endedEarly,
+                        streakDays = beforeProfile.currentStreakDays.coerceAtLeast(1)
+                    )
+
+                    val afterSessions = listOf(newSession) + beforeSessions
+                    val candidateAfterProfile = DopamineEngine.computeProfile(
+                        sessions = afterSessions,
+                        bonusXp = snapshot.bonusFocusXp + xpBreakdown.streakBonusXp,
+                        dailyTargetMinutes = snapshot.dailyTargetMinutes,
+                        persistedBadges = persistedBadgesBefore,
+                        nowMillis = now
+                    )
+                    val newlyQualifiedBadges = DopamineEngine.collectNewlyUnlockedBadgeEntities(
+                        profile = candidateAfterProfile,
+                        persistedBadges = persistedBadgesBefore,
+                        nowMillis = now
+                    )
+                    // Persist badges BEFORE inserting the session so ViewModel's sessions Flow
+                    // observer sees them already saved and cannot race this completion path.
+                    val newlyPersistedBadges = if (newlyQualifiedBadges.isNotEmpty()) {
+                        val rowIds = db.focusBadgeDao().insertUnlockedBadges(newlyQualifiedBadges)
+                        newlyQualifiedBadges.filterIndexed { index, _ ->
+                            rowIds.getOrElse(index) { -1L } != -1L
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    db.studySessionDao().insertSession(newSession)
+                    lockStateStore.clearActiveLock()
+                    val badgeBonusXp = newlyPersistedBadges.sumOf { it.bonusXpAwarded }
+                    val totalPersistedBonusDelta = xpBreakdown.streakBonusXp + badgeBonusXp
+                    if (totalPersistedBonusDelta > 0) {
+                        lockStateStore.addBonusFocusXp(totalPersistedBonusDelta)
+                    }
+
+                    val afterProfile = DopamineEngine.computeProfile(
+                        sessions = afterSessions,
+                        bonusXp = snapshot.bonusFocusXp + totalPersistedBonusDelta,
+                        dailyTargetMinutes = snapshot.dailyTargetMinutes,
+                        persistedBadges = persistedBadgesBefore + newlyPersistedBadges,
+                        nowMillis = now
+                    )
+
+                    val leveledUpTitle = if (afterProfile.rank.level > beforeProfile.rank.level) {
+                        "Lv.${afterProfile.rank.level} ${afterProfile.rank.title}"
+                    } else {
+                        null
+                    }
+                    val newlyUnlockedTitles = newlyPersistedBadges.map { it.title }
+
+                    if (!endedEarly) {
+                        RewardFeedbackPlayer.playCelebration(
+                            context = applicationContext,
+                            isGrandReward = leveledUpTitle != null || newlyUnlockedTitles.isNotEmpty()
+                        )
+                    }
+
+                    StudyVaultRuntimeBus.postPendingSessionSummary(
+                        SessionSummaryDialogState(
+                            intention = snapshot.intention.ifBlank { "Focused Study Session" },
+                            durationMinutes = actualMinutes,
+                            blockedCount = blockedTotal,
+                            caughtApps = caughtList,
+                            tasksCompleted = tasksDone,
+                            tasksTotal = tasksTotal,
                             leaveAttempts = snapshot.leaveAttempts,
-                            completed = !endedEarly,
-                            tasksCompleted = snapshot.tasks.count { it.completed },
-                            tasksTotal = snapshot.tasks.size
+                            endedEarly = endedEarly,
+                            suggestedBreakMinutes = snapshot.breakMinutes,
+                            earnedXp = xpBreakdown.totalXp + badgeBonusXp,
+                            xpBreakdownSummary = xpBreakdown.toReadableSummary(badgeBonusXp = badgeBonusXp),
+                            streakDaysAfter = afterProfile.currentStreakDays,
+                            leveledUpToRank = leveledUpTitle,
+                            newlyUnlockedBadgeTitles = newlyUnlockedTitles,
+                            canClaimMysterySpark = !endedEarly
                         )
                     )
-                    lockStateStore.clearActiveLock()
                 }
             } finally {
                 teardownOverlayAndStop()
