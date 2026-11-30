@@ -125,16 +125,19 @@ fun LockedCallSheet(
                 )
             }
 
-            // Trusted VIP Contacts Strip
-            if (trustedContacts.isNotEmpty()) {
+            // Active Whitelisted Lock-Bypass Contacts Strip
+            val activeWhitelisted = remember(trustedContacts) {
+                trustedContacts.filter { it.bypassEnabled }
+            }
+            if (activeWhitelisted.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "VIP CONTACTS",
+                        text = "WHITELISTED LOCK-BYPASS CONTACTS",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.secondary
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(trustedContacts, key = { it.id }) { contact ->
+                        items(activeWhitelisted, key = { it.id }) { contact ->
                             Surface(
                                 onClick = { onDialNumber(contact.phoneNumber) },
                                 shape = RoundedCornerShape(14.dp),

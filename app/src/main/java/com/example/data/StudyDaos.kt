@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -30,11 +31,20 @@ interface StudySessionDao {
 
 @Dao
 interface TrustedContactDao {
-    @Query("SELECT * FROM trusted_contacts ORDER BY name ASC")
+    @Query("SELECT * FROM trusted_contacts ORDER BY bypassEnabled DESC, name ASC")
     fun getAllContacts(): Flow<List<TrustedContactEntity>>
+
+    @Query("SELECT * FROM trusted_contacts WHERE bypassEnabled = 1 ORDER BY name ASC")
+    suspend fun getActiveWhitelistSnapshot(): List<TrustedContactEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertContact(contact: TrustedContactEntity): Long
+
+    @Update
+    suspend fun updateContact(contact: TrustedContactEntity)
+
+    @Query("UPDATE trusted_contacts SET bypassEnabled = :enabled WHERE id = :id")
+    suspend fun setBypassEnabled(id: Long, enabled: Boolean)
 
     @Query("DELETE FROM trusted_contacts WHERE id = :id")
     suspend fun deleteContactById(id: Long)

@@ -107,6 +107,7 @@ fun SetupScreen(
     onToggleNoEmergencyEnd: (Boolean) -> Unit,
     onToggleAllowMusic: (Boolean) -> Unit,
     onToggleAllowCalls: (Boolean) -> Unit,
+    onOpenWhitelistManager: () -> Unit,
     onToggleAmbientNoise: (Boolean) -> Unit,
     onSelectSoundscape: (SoundscapeType) -> Unit,
     onUpdateSoundscapeGain: (Float) -> Unit,
@@ -862,6 +863,38 @@ fun SetupScreen(
                             ),
                             modifier = Modifier.testTag("switch_allow_calls")
                         )
+                    }
+
+                    if (uiState.allowCallsDuringLock) {
+                        val activeWhitelistCount = uiState.trustedContacts.count { it.bypassEnabled }
+                        Surface(
+                            onClick = onOpenWhitelistManager,
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("setup_manage_whitelist_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Call Whitelist • $activeWhitelistCount active bypass number(s)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                Text(
+                                    text = "Manage →",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -90,7 +90,8 @@ class MonolithRepository(
         ambientNoiseEnabled: Boolean? = null,
         selectedSoundscape: SoundscapeType? = null,
         ambientNoiseVolume: Float? = null,
-        dailyTargetMinutes: Int? = null
+        dailyTargetMinutes: Int? = null,
+        batterySaverEnabled: Boolean? = null
     ) {
         lockStateStore.updatePreferences(
             noEmergencyEnd = noEmergencyEnd,
@@ -104,7 +105,8 @@ class MonolithRepository(
             ambientNoiseEnabled = ambientNoiseEnabled,
             selectedSoundscape = selectedSoundscape,
             ambientNoiseVolume = ambientNoiseVolume,
-            dailyTargetMinutes = dailyTargetMinutes
+            dailyTargetMinutes = dailyTargetMinutes,
+            batterySaverEnabled = batterySaverEnabled
         )
     }
 
@@ -134,14 +136,44 @@ class MonolithRepository(
 
     suspend fun deleteSession(id: Long) = sessionDao.deleteSessionById(id)
 
-    suspend fun addTrustedContact(name: String, phoneNumber: String, relationship: String): Long {
+    suspend fun addTrustedContact(
+        name: String,
+        phoneNumber: String,
+        relationship: String,
+        bypassEnabled: Boolean = true
+    ): Long {
         return contactDao.insertContact(
             TrustedContactEntity(
                 name = name.trim(),
                 phoneNumber = phoneNumber.trim(),
-                relationship = relationship.trim().ifBlank { "Trusted" }
+                relationship = relationship.trim().ifBlank { "Trusted" },
+                bypassEnabled = bypassEnabled
             )
         )
+    }
+
+    suspend fun updateTrustedContact(
+        id: Long,
+        name: String,
+        phoneNumber: String,
+        relationship: String,
+        bypassEnabled: Boolean,
+        createdAtMillis: Long
+    ) {
+        contactDao.updateContact(
+            TrustedContactEntity(
+                id = id,
+                name = name.trim(),
+                phoneNumber = phoneNumber.trim(),
+                relationship = relationship.trim().ifBlank { "Trusted" },
+                createdAtMillis = createdAtMillis,
+                bypassEnabled = bypassEnabled
+            )
+        )
+    }
+
+    suspend fun setTrustedContactBypassEnabled(id: Long, enabled: Boolean) {
+        contactDao.setBypassEnabled(id, enabled)
     }
 
     suspend fun deleteTrustedContact(id: Long) = contactDao.deleteContactById(id)

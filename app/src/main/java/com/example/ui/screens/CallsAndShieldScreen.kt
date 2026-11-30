@@ -1,10 +1,17 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,21 +27,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -50,14 +60,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.CallAllowPolicy
 import com.example.data.CustomThemeConfig
 import com.example.ui.MonolithUiState
 import com.example.ui.components.CustomThemePickerCard
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CallsAndShieldScreen(
     uiState: MonolithUiState,
@@ -65,7 +79,9 @@ fun CallsAndShieldScreen(
     onToggleOverlayLock: (Boolean) -> Unit,
     onTogglePinScreen: (Boolean) -> Unit,
     onToggleKeepScreenOn: (Boolean) -> Unit,
+    onToggleBatterySaver: (Boolean) -> Unit,
     onUpdateCustomTheme: (CustomThemeConfig) -> Unit,
+    onOpenWhitelistManager: () -> Unit,
     onAddContact: (name: String, phone: String, relationship: String) -> Unit,
     onDeleteContact: (Long) -> Unit,
     onOpenOverlaySettings: () -> Unit,
@@ -94,10 +110,28 @@ fun CallsAndShieldScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Configure Android lock protection, custom theme colors, notification muting, and VIP call contacts.",
+                    text = "Configure Android lock protection, battery saver, custom theme colors, notification muting, and VIP call contacts.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            uiState.statusBannerMessage?.let { msg ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("shield_status_banner")
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
             }
 
             // Section 1: System Shield Permissions
@@ -261,6 +295,140 @@ fun CallsAndShieldScreen(
                 }
             }
 
+            // Section 2.2: Energy & Battery Saver Settings Card
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (uiState.batterySaverEnabled) {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.outline
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("battery_saver_settings_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (uiState.batterySaverEnabled) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.BatterySaver,
+                                    contentDescription = null,
+                                    tint = if (uiState.batterySaverEnabled) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.battery_saver_section_label),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (uiState.batterySaverEnabled) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                    if (uiState.batterySaverEnabled) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.battery_saver_badge_active),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = stringResource(R.string.battery_saver_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = uiState.batterySaverEnabled,
+                            onCheckedChange = onToggleBatterySaver,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                                checkedTrackColor = MaterialTheme.colorScheme.secondary
+                            ),
+                            modifier = Modifier.testTag("switch_battery_saver")
+                        )
+                    }
+
+                    Text(
+                        text = stringResource(R.string.battery_saver_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    AnimatedVisibility(
+                        visible = uiState.batterySaverEnabled,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            EcoSpecChip(
+                                icon = Icons.Default.GraphicEq,
+                                label = "11 kHz Eco Pulse Audio (18s on / 10s rest)"
+                            )
+                            EcoSpecChip(
+                                icon = Icons.Default.Timer,
+                                label = "Progress Bar & Clock: 15s Updates"
+                            )
+                            EcoSpecChip(
+                                icon = Icons.Default.BatterySaver,
+                                label = "Static Low-Power Backdrop"
+                            )
+                        }
+                    }
+                }
+            }
+
             // Section 2.5: Custom Theme Studio (Color Picker)
             CustomThemePickerCard(
                 customTheme = uiState.customTheme,
@@ -341,13 +509,14 @@ fun CallsAndShieldScreen(
                 }
             }
 
-            // Section 4: Trusted VIP Quick-Call Contacts
+            // Section 4: Dedicated Call Bypass Whitelist Management Gateway
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                val activeWhitelistCount = uiState.trustedContacts.count { it.bypassEnabled }
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -357,45 +526,66 @@ fun CallsAndShieldScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "VIP QUICK-CALL CONTACTS",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "One-tap calling from inside the Lock Vault",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PhoneInTalk,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "CALL BYPASS WHITELIST",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                Text(
+                                    text = "$activeWhitelistCount active of ${uiState.trustedContacts.size} saved • + 911/112",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         Button(
-                            onClick = { showAddContactDialog = true },
+                            onClick = onOpenWhitelistManager,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                 contentColor = MaterialTheme.colorScheme.secondary
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("add_vip_contact_button")
+                            modifier = Modifier.testTag("open_whitelist_management_button")
                         ) {
+                            Text("Manage", style = MaterialTheme.typography.labelLarge)
+                            Spacer(modifier = Modifier.width(2.dp))
                             Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Open Call Whitelist Manager",
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Add", style = MaterialTheme.typography.labelLarge)
                         }
                     }
 
                     if (uiState.trustedContacts.isEmpty()) {
                         Surface(
+                            onClick = onOpenWhitelistManager,
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.background,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(16.dp),
+                                modifier = Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
@@ -405,15 +595,16 @@ fun CallsAndShieldScreen(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    text = "No VIP contacts yet. Add family or study partners for instant 1-tap calls while locked (911 & 112 are always built in).",
+                                    text = "Whitelist specific phone numbers so critical calls always bypass your deep work lock. Tap Manage to add or import contacts.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     } else {
-                        uiState.trustedContacts.forEach { contact ->
+                        uiState.trustedContacts.take(3).forEach { contact ->
                             Surface(
+                                onClick = onOpenWhitelistManager,
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier.fillMaxWidth()
@@ -432,16 +623,26 @@ fun CallsAndShieldScreen(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(38.dp)
+                                                .size(36.dp)
                                                 .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.secondaryContainer),
+                                                .background(
+                                                    if (contact.bypassEnabled) {
+                                                        MaterialTheme.colorScheme.secondaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.background
+                                                    }
+                                                ),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Person,
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.secondary,
-                                                modifier = Modifier.size(20.dp)
+                                                tint = if (contact.bypassEnabled) {
+                                                    MaterialTheme.colorScheme.secondary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                         Column {
@@ -457,17 +658,55 @@ fun CallsAndShieldScreen(
                                             )
                                         }
                                     }
-                                    IconButton(
-                                        onClick = { onDeleteContact(contact.id) },
-                                        modifier = Modifier.testTag("delete_contact_${contact.id}")
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = if (contact.bypassEnabled) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.background
+                                        }
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Delete,
-                                            contentDescription = "Remove contact",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        Text(
+                                            text = if (contact.bypassEnabled) "ACTIVE" else "PAUSED",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (contact.bypassEnabled) {
+                                                MaterialTheme.colorScheme.secondary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
                                     }
                                 }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = { showAddContactDialog = true },
+                                modifier = Modifier.testTag("add_vip_contact_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Quick Add")
+                            }
+                            TextButton(onClick = onOpenWhitelistManager) {
+                                Text(
+                                    text = if (uiState.trustedContacts.size > 3) {
+                                        "View all ${uiState.trustedContacts.size} numbers"
+                                    } else {
+                                        "Open full manager"
+                                    },
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
                             }
                         }
                     }
@@ -634,4 +873,34 @@ private fun AddTrustedContactDialog(
             }
         }
     )
+}
+
+@Composable
+private fun EcoSpecChip(
+    icon: ImageVector,
+    label: String
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.52f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
 }

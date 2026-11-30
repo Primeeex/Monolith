@@ -61,6 +61,7 @@ class LockStateStore(private val context: Context) {
         val CUSTOM_THEME_PRIMARY = intPreferencesKey("custom_theme_primary")
         val CUSTOM_THEME_SECONDARY = intPreferencesKey("custom_theme_secondary")
         val CUSTOM_THEME_CANVAS = intPreferencesKey("custom_theme_canvas")
+        val BATTERY_SAVER_ENABLED = booleanPreferencesKey("battery_saver_enabled")
     }
 
     val snapshotFlow: Flow<ActiveLockSnapshot> = context.monolithDataStore.data.map { prefs ->
@@ -128,7 +129,8 @@ class LockStateStore(private val context: Context) {
                 primaryColorArgb = prefs[Keys.CUSTOM_THEME_PRIMARY] ?: 0xFFF0A830.toInt(),
                 secondaryColorArgb = prefs[Keys.CUSTOM_THEME_SECONDARY] ?: 0xFF38C69A.toInt(),
                 canvasColorArgb = prefs[Keys.CUSTOM_THEME_CANVAS] ?: 0xFF0B0E11.toInt()
-            )
+            ),
+            batterySaverEnabled = prefs[Keys.BATTERY_SAVER_ENABLED] ?: false
         )
     }
 
@@ -211,7 +213,8 @@ class LockStateStore(private val context: Context) {
         ambientNoiseEnabled: Boolean? = null,
         selectedSoundscape: SoundscapeType? = null,
         ambientNoiseVolume: Float? = null,
-        dailyTargetMinutes: Int? = null
+        dailyTargetMinutes: Int? = null,
+        batterySaverEnabled: Boolean? = null
     ) {
         context.monolithDataStore.edit { prefs ->
             noEmergencyEnd?.let { prefs[Keys.NO_EMERGENCY_END] = it }
@@ -226,6 +229,7 @@ class LockStateStore(private val context: Context) {
             selectedSoundscape?.let { prefs[Keys.SELECTED_SOUNDSCAPE] = it.name }
             ambientNoiseVolume?.let { prefs[Keys.AMBIENT_NOISE_VOLUME] = it.coerceIn(0.05f, 1f) }
             dailyTargetMinutes?.let { prefs[Keys.DAILY_TARGET_MINUTES] = it.coerceIn(15, 720) }
+            batterySaverEnabled?.let { prefs[Keys.BATTERY_SAVER_ENABLED] = it }
         }
     }
 

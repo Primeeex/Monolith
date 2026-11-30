@@ -83,6 +83,7 @@ class FocusShieldController(private val context: Context) {
                 allowMusic = allowMusic
             )
             val callSenders = when (callPolicy) {
+                CallAllowPolicy.WHITELIST_ONLY -> NotificationManager.Policy.PRIORITY_SENDERS_STARRED
                 CallAllowPolicy.ALL_CALLS -> NotificationManager.Policy.PRIORITY_SENDERS_ANY
                 CallAllowPolicy.STARRED_ONLY -> NotificationManager.Policy.PRIORITY_SENDERS_STARRED
                 CallAllowPolicy.REPEAT_CALLERS -> NotificationManager.Policy.PRIORITY_SENDERS_STARRED

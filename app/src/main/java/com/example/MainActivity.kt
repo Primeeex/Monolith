@@ -62,6 +62,7 @@ import com.example.ui.screens.CallsAndShieldScreen
 import com.example.ui.screens.InsightsScreen
 import com.example.ui.screens.LockVaultScreen
 import com.example.ui.screens.SetupScreen
+import com.example.ui.screens.WhitelistManagementScreen
 import com.example.ui.theme.MonolithTheme
 
 class MainActivity : ComponentActivity() {
@@ -246,8 +247,8 @@ private fun MonolithAppShell(
         return
     }
 
-    // Return to primary Vault tab when pressing Back on secondary tabs
-    BackHandler(enabled = uiState.selectedTab != MainTab.VAULT) {
+    // Return to primary Vault tab when pressing Back on secondary tabs (unless Whitelist screen handles back)
+    BackHandler(enabled = !uiState.isWhitelistScreenOpen && uiState.selectedTab != MainTab.VAULT) {
         viewModel.selectTab(MainTab.VAULT)
     }
 
@@ -264,7 +265,8 @@ private fun MonolithAppShell(
     ) {
         AmbientEnvironmentBackdrop(
             environment = activeEnvironment,
-            intensity = 0.65f
+            intensity = 0.65f,
+            batterySaverEnabled = uiState.batterySaverEnabled
         )
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -364,6 +366,24 @@ private fun UnlockedTabContent(
     onRequestPostNotifications: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (uiState.isWhitelistScreenOpen) {
+        WhitelistManagementScreen(
+            uiState = uiState,
+            onNavigateBack = viewModel::closeWhitelistManager,
+            onActivateWhitelistPolicy = viewModel::activateWhitelistOnlyBypass,
+            onAddContact = viewModel::addTrustedContact,
+            onUpdateContact = viewModel::updateTrustedContact,
+            onToggleContactBypass = viewModel::toggleTrustedContactBypass,
+            onDeleteContact = viewModel::deleteTrustedContact,
+            onTestDialNumber = { phone ->
+                viewModel.dialNumberFromVault(phoneNumber = phone, onBeforeLaunchDialer = {})
+            },
+            onShowMessage = viewModel::showTransientBanner,
+            modifier = modifier.fillMaxSize()
+        )
+        return
+    }
+
     Crossfade(
         targetState = uiState.selectedTab,
         label = "main_tab_crossfade",
@@ -387,6 +407,7 @@ private fun UnlockedTabContent(
                 onToggleNoEmergencyEnd = viewModel::setNoEmergencyEnd,
                 onToggleAllowMusic = viewModel::setAllowMusicDuringLock,
                 onToggleAllowCalls = viewModel::setAllowCallsDuringLock,
+                onOpenWhitelistManager = viewModel::openWhitelistManager,
                 onToggleAmbientNoise = viewModel::setAmbientNoiseEnabled,
                 onSelectSoundscape = viewModel::selectSoundscape,
                 onUpdateSoundscapeGain = viewModel::updateSoundscapeGain,
@@ -407,8 +428,12 @@ private fun UnlockedTabContent(
                 onToggleOverlayLock = viewModel::setOverlayLockEnabled,
                 onTogglePinScreen = viewModel::setPinScreenEnabled,
                 onToggleKeepScreenOn = viewModel::setKeepScreenOn,
+                onToggleBatterySaver = viewModel::setBatterySaverEnabled,
                 onUpdateCustomTheme = viewModel::updateCustomTheme,
-                onAddContact = viewModel::addTrustedContact,
+                onOpenWhitelistManager = viewModel::openWhitelistManager,
+                onAddContact = { name, phone, rel ->
+                    viewModel.addTrustedContact(name, phone, rel, bypassEnabled = true)
+                },
                 onDeleteContact = viewModel::deleteTrustedContact,
                 onOpenOverlaySettings = viewModel::openOverlayPermissionSettings,
                 onOpenDndSettings = viewModel::openDndSettings,

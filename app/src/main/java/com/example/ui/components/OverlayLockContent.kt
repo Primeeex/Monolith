@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forest
@@ -143,13 +144,15 @@ fun OverlayLockScreenContent(
     val isUnbypassable = state.snapshot.noEmergencyEnd ||
         state.snapshot.strictnessMode == StrictnessMode.IRONCLAD
 
+    val batterySaver = state.snapshot.batterySaverEnabled
     val totalMillis = (state.snapshot.endEpochMillis - state.snapshot.startEpochMillis).coerceAtLeast(1L)
     val rawProgress = (1f - (state.remainingMillis.toFloat() / totalMillis.toFloat())).coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = rawProgress,
-        animationSpec = tween(durationMillis = 500),
+        animationSpec = tween(durationMillis = if (batterySaver) 0 else 500),
         label = "overlay_progress"
     )
+    val displayProgress = if (batterySaver) rawProgress else animatedProgress
     val unlockTime = remember(state.snapshot.endEpochMillis) {
         if (state.snapshot.endEpochMillis > 0L) {
             SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(state.snapshot.endEpochMillis))
@@ -192,7 +195,8 @@ fun OverlayLockScreenContent(
         )
         AmbientEnvironmentBackdrop(
             environment = activeEnvironment,
-            intensity = 1.0f
+            intensity = 1.0f,
+            batterySaverEnabled = batterySaver
         )
 
         Column(
@@ -258,26 +262,57 @@ fun OverlayLockScreenContent(
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    if (batterySaver) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.88f),
+                            modifier = Modifier.testTag("overlay_battery_saver_badge")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.BatterySaver,
+                                    contentDescription = "Battery Saver active",
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "ECO",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.NotificationsOff,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = if (state.blockedCount > 0) "${state.blockedCount} BLOCKED" else "SHIELD ON",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (state.blockedCount > 0) "${state.blockedCount} BLOCKED" else "SHIELD ON",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
             }
@@ -306,7 +341,7 @@ fun OverlayLockScreenContent(
                     drawArc(
                         color = primaryColor,
                         startAngle = -90f,
-                        sweepAngle = (360f * animatedProgress).coerceAtLeast(3f),
+                        sweepAngle = (360f * displayProgress).coerceAtLeast(3f),
                         useCenter = false,
                         topLeft = topLeft,
                         size = arcSize,
@@ -334,9 +369,17 @@ fun OverlayLockScreenContent(
                         modifier = Modifier.testTag("overlay_countdown_text")
                     )
                     Text(
-                        text = "UNLOCKS AT $unlockTime",
+                        text = if (batterySaver) {
+                            "UNLOCKS $unlockTime • ECO 15S"
+                        } else {
+                            "UNLOCKS AT $unlockTime"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (batterySaver) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
             }
@@ -406,7 +449,9 @@ fun OverlayLockScreenContent(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = if (state.ambientNoiseEnabled) {
+                                    text = if (state.ambientNoiseEnabled && batterySaver) {
+                                        "${state.activeSoundscape.title} • Eco pulse (11 kHz)"
+                                    } else if (state.ambientNoiseEnabled) {
                                         "Playing ${state.activeSoundscape.title} in background"
                                     } else {
                                         "Inactive — tap switch to play"

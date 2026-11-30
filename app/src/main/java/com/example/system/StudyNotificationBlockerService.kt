@@ -1,16 +1,21 @@
 package com.example.system
 
 import android.app.Notification
+import android.app.Person
 import android.content.ComponentName
 import android.content.Context
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.example.data.CallAllowPolicy
 import com.example.data.LockStateStore
+import com.example.data.MonolithDatabase
 import com.example.data.NowPlayingInfo
+import com.example.data.PhoneNumberMatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,18 +60,25 @@ class StudyNotificationBlockerService : NotificationListenerService() {
             attachPrimaryController(currentSessions)
         }
 
-        if (StudyVaultRuntimeBus.isLockActive.value) {
-            sweepActiveDistractions()
-        } else {
-            // Re-sync lock state from persistent storage if the process restarted while sealed
-            listenerScope.launch {
-                val active = runCatching {
-                    LockStateStore(applicationContext).getSnapshot().isStillActive()
-                }.getOrDefault(false)
-                if (active) {
+        // Re-sync lock state, call policy, and Room whitelist if the process restarted while sealed
+        listenerScope.launch {
+            runCatching {
+                val snapshot = LockStateStore(applicationContext).getSnapshot()
+                StudyVaultRuntimeBus.updateCallBypassSettings(
+                    allowCalls = snapshot.allowCallsDuringLock,
+                    policy = snapshot.callAllowPolicy
+                )
+                val whitelist = MonolithDatabase.getInstance(applicationContext)
+                    .trustedContactDao()
+                    .getActiveWhitelistSnapshot()
+                StudyVaultRuntimeBus.updateWhitelistedContacts(whitelist)
+                if (snapshot.isStillActive()) {
                     StudyVaultRuntimeBus.setLockActive(true)
                 }
             }
+        }
+        if (StudyVaultRuntimeBus.isLockActive.value) {
+            sweepActiveDistractions()
         }
     }
 
@@ -89,7 +101,7 @@ class StudyNotificationBlockerService : NotificationListenerService() {
         if (!StudyVaultRuntimeBus.isLockActive.value) return
 
         if (isCallNotification(sbn)) {
-            StudyVaultRuntimeBus.setIncomingCallDetected(true)
+            handleIncomingCallNotification(sbn)
             return
         }
 
@@ -113,6 +125,68 @@ class StudyNotificationBlockerService : NotificationListenerService() {
                 StudyOverlayLockService.restoreFullOverlay(applicationContext)
             }
         }
+    }
+
+    private fun handleIncomingCallNotification(sbn: StatusBarNotification) {
+        val allowCalls = StudyVaultRuntimeBus.allowCallsDuringLock.value
+        val policy = StudyVaultRuntimeBus.activeCallPolicy.value
+        val signals = extractCallerSignals(sbn)
+        val isEmergency = PhoneNumberMatcher.containsEmergencySignal(signals)
+
+        if (!allowCalls && !isEmergency) {
+            StudyVaultRuntimeBus.recordBlockedNotification(
+                packageName = sbn.packageName,
+                appLabel = "Phone Call (Muted)",
+                timestampMillis = sbn.postTime
+            )
+            return
+        }
+
+        if (policy == CallAllowPolicy.WHITELIST_ONLY && !isEmergency) {
+            val matched = PhoneNumberMatcher.findMatchingWhitelistedContact(
+                callerSignals = signals,
+                contacts = StudyVaultRuntimeBus.whitelistedContacts.value
+            )
+            if (matched != null) {
+                StudyVaultRuntimeBus.setIncomingCallDetected(true)
+                RewardFeedbackPlayer.playMicroWinPulse(applicationContext)
+            } else {
+                // Keep lock overlay sealed for non-whitelisted callers and log in digest
+                StudyVaultRuntimeBus.recordBlockedNotification(
+                    packageName = sbn.packageName,
+                    appLabel = "Non-Whitelisted Call",
+                    timestampMillis = sbn.postTime
+                )
+            }
+            return
+        }
+
+        // For ALL_CALLS / STARRED_ONLY / REPEAT_CALLERS or emergency calls, let the call bypass the overlay
+        StudyVaultRuntimeBus.setIncomingCallDetected(true)
+    }
+
+    private fun extractCallerSignals(sbn: StatusBarNotification): List<String> {
+        val extras = sbn.notification?.extras ?: return emptyList()
+        val signals = mutableListOf<String>()
+        listOf(
+            Notification.EXTRA_TITLE,
+            Notification.EXTRA_TEXT,
+            Notification.EXTRA_SUB_TEXT,
+            Notification.EXTRA_BIG_TEXT
+        ).forEach { key ->
+            extras.getCharSequence(key)?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                signals.add(it)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            @Suppress("DEPRECATION")
+            val people = extras.getParcelableArrayList<Person>(Notification.EXTRA_PEOPLE_LIST)
+            people?.forEach { person ->
+                person.name?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { signals.add(it) }
+                person.uri?.trim()?.takeIf { it.isNotEmpty() }?.let { signals.add(it) }
+            }
+        }
+        return signals
     }
 
     private fun isCallNotification(sbn: StatusBarNotification): Boolean {

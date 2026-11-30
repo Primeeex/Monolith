@@ -63,23 +63,28 @@ private data class FireflySpec(
 fun AmbientEnvironmentBackdrop(
     environment: SoundscapeType,
     intensity: Float = 0.75f,
+    batterySaverEnabled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val clampedIntensity = intensity.coerceIn(0.15f, 1.0f)
 
     Crossfade(
-        targetState = environment,
-        animationSpec = tween(durationMillis = 700),
+        targetState = environment to batterySaverEnabled,
+        animationSpec = tween(durationMillis = if (batterySaverEnabled) 220 else 700),
         label = "ambient_backdrop_crossfade",
         modifier = modifier
             .fillMaxSize()
             .testTag("ambient_backdrop_${environment.name.lowercase()}")
-    ) { env ->
-        when (env) {
-            SoundscapeType.RAIN -> RainPatternCanvas(intensity = clampedIntensity)
-            SoundscapeType.FOREST -> ForestPatternCanvas(intensity = clampedIntensity)
-            SoundscapeType.WHITE_NOISE -> WhiteNoisePatternCanvas(intensity = clampedIntensity)
-            SoundscapeType.OFF -> ObsidianCalmCanvas(intensity = clampedIntensity)
+    ) { (env, ecoMode) ->
+        if (ecoMode) {
+            StaticEcoEnvironmentCanvas(environment = env, intensity = clampedIntensity * 0.72f)
+        } else {
+            when (env) {
+                SoundscapeType.RAIN -> RainPatternCanvas(intensity = clampedIntensity)
+                SoundscapeType.FOREST -> ForestPatternCanvas(intensity = clampedIntensity)
+                SoundscapeType.WHITE_NOISE -> WhiteNoisePatternCanvas(intensity = clampedIntensity)
+                SoundscapeType.OFF -> ObsidianCalmCanvas(intensity = clampedIntensity)
+            }
         }
     }
 }
@@ -375,6 +380,76 @@ private fun WhiteNoisePatternCanvas(intensity: Float) {
                 color = color,
                 style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
             )
+        }
+    }
+}
+
+@Composable
+private fun StaticEcoEnvironmentCanvas(
+    environment: SoundscapeType,
+    intensity: Float
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val surfaceColor = MaterialTheme.colorScheme.surface
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        // Soft atmospheric top glow without continuous frame animation
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    primary.copy(alpha = 0.12f * intensity),
+                    tertiary.copy(alpha = 0.04f * intensity),
+                    Color.Transparent
+                ),
+                center = Offset(size.width * 0.5f, size.height * 0.16f),
+                radius = size.maxDimension * 0.74f
+            )
+        )
+
+        when (environment) {
+            SoundscapeType.FOREST -> {
+                val path = Path()
+                val baseY = size.height * 0.85f
+                val amp = size.height * 0.022f
+                path.moveTo(0f, size.height)
+                path.lineTo(0f, baseY)
+                val steps = 24
+                for (step in 0..steps) {
+                    val frac = step.toFloat() / steps.toFloat()
+                    val x = frac * size.width
+                    val y = baseY - (sin(frac * PI * 3.0) * amp).toFloat()
+                    path.lineTo(x, y)
+                }
+                path.lineTo(size.width, size.height)
+                path.close()
+                drawPath(path = path, color = surfaceColor.copy(alpha = 0.42f * intensity))
+            }
+
+            SoundscapeType.RAIN -> {
+                for (ring in 1..2) {
+                    drawCircle(
+                        color = secondary.copy(alpha = 0.12f * intensity),
+                        radius = size.minDimension * (0.20f * ring),
+                        center = Offset(size.width * 0.5f, size.height * 0.24f),
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+                }
+            }
+
+            SoundscapeType.WHITE_NOISE -> {
+                for (ring in 1..2) {
+                    drawCircle(
+                        color = primary.copy(alpha = 0.09f * intensity),
+                        radius = size.minDimension * (0.24f * ring),
+                        center = Offset(size.width * 0.5f, size.height * 0.30f),
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+                }
+            }
+
+            SoundscapeType.OFF -> Unit
         }
     }
 }

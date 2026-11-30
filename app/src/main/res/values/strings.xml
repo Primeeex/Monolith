@@ -22,4 +22,12 @@
     <string name="study_reminders_dialog_title">Study Reminder Hours</string>
     <string name="focus_quote_header">FOCUS ANCHOR</string>
     <string name="focus_quote_refresh_cd">Show another motivational study quote</string>
+    <string name="battery_saver_section_label">ENERGY &amp; BATTERY SAVER</string>
+    <string name="battery_saver_title">Battery Saver Mode</string>
+    <string name="battery_saver_subtitle">Reduces ambient sound playback frequency and updates the study progress bar every 15s for marathon sessions.</string>
+    <string name="battery_saver_badge_active">ECO ON</string>
+    <string name="battery_saver_eco_progress_note">ECO • 15S UPDATES</string>
+    <string name="battery_saver_audio_note">Eco pulse • 11 kHz low-power</string>
+    <string name="celebration_replay_cd">Victory crest, tap to replay celebration burst</string>
+    <string name="celebration_victory_subtitle">Deep work locked in • Dopamine earned</string>
 </resources>

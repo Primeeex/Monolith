@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Call
@@ -145,9 +146,10 @@ fun LockVaultScreen(
         .coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = rawProgress,
-        animationSpec = tween(durationMillis = 600),
+        animationSpec = tween(durationMillis = if (uiState.batterySaverEnabled) 0 else 600),
         label = "vault_progress"
     )
+    val displayProgress = if (uiState.batterySaverEnabled) rawProgress else animatedProgress
 
     val unlockTimeLabel = remember(activeLock.endEpochMillis) {
         if (activeLock.endEpochMillis > 0L) {
@@ -199,10 +201,11 @@ fun LockVaultScreen(
                 )
         )
 
-        // Animated ambient background pattern (Raindrops / Swaying Forest & Fireflies / Studio Waves)
+        // Animated ambient background pattern (or static low-power backdrop when Battery Saver is ON)
         AmbientEnvironmentBackdrop(
             environment = activeEnvironment,
-            intensity = if (uiState.isDeskDimMode) 0.30f else 1.0f
+            intensity = if (uiState.isDeskDimMode) 0.30f else 1.0f,
+            batterySaverEnabled = uiState.batterySaverEnabled
         )
 
         Column(
@@ -388,11 +391,12 @@ fun LockVaultScreen(
             // Hero Monolith Progress Halo + Giant Countdown
             MonolithCountdownHalo(
                 remainingMillis = uiState.remainingMillis,
-                progress = animatedProgress,
+                progress = displayProgress,
                 unlockTimeLabel = unlockTimeLabel,
                 blockedCount = uiState.blockedCount,
                 hasDndArmed = uiState.permissionsStatus.hasDndAccess,
-                isDimMode = uiState.isDeskDimMode
+                isDimMode = uiState.isDeskDimMode,
+                batterySaverEnabled = uiState.batterySaverEnabled
             )
 
             // Live Flow Momentum Stage & Accruing Focus XP Pill
@@ -799,7 +803,8 @@ private fun MonolithCountdownHalo(
     unlockTimeLabel: String,
     blockedCount: Int,
     hasDndArmed: Boolean,
-    isDimMode: Boolean
+    isDimMode: Boolean,
+    batterySaverEnabled: Boolean
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
@@ -858,7 +863,7 @@ private fun MonolithCountdownHalo(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -891,6 +896,31 @@ private fun MonolithCountdownHalo(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                    }
+                }
+                if (batterySaverEnabled) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                        modifier = Modifier.testTag("vault_battery_saver_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.BatterySaver,
+                                contentDescription = "Battery Saver active",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "ECO 15S",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
                     }
                 }
             }
@@ -1087,7 +1117,9 @@ private fun VaultAudioDeck(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (uiState.ambientNoiseEnabled) {
+                                text = if (uiState.ambientNoiseEnabled && uiState.batterySaverEnabled) {
+                                    "${uiState.activeSoundscape.title} • Eco pulse (11 kHz)"
+                                } else if (uiState.ambientNoiseEnabled) {
                                     "Playing ${uiState.activeSoundscape.title} while locked"
                                 } else {
                                     "Inactive — flip switch or pick a sound"

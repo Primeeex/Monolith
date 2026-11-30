@@ -284,7 +284,8 @@ class StudyOverlayLockService : Service() {
         StudyLockService.updateSoundscape(
             context = applicationContext,
             type = if (enabled) effectiveType else SoundscapeType.OFF,
-            gain = clampedVol
+            gain = clampedVol,
+            batterySaver = overlayUiState.value.snapshot.batterySaverEnabled
         )
     }
 
@@ -392,7 +393,7 @@ class StudyOverlayLockService : Service() {
                 }
             }
 
-            // 1-second wall-clock countdown sync
+            // Wall-clock countdown sync: 1s normally, or 15s eco interval in Battery Saver mode
             var tick = 0
             while (isActive) {
                 val snapshot = lockStateStore.getSnapshot()
@@ -405,7 +406,8 @@ class StudyOverlayLockService : Service() {
                     endStudySessionFromOverlay(endedEarly = false)
                     break
                 }
-                if (tick % 3 == 0) {
+                val refreshMod = if (snapshot.batterySaverEnabled) 2 else 3
+                if (tick % refreshMod == 0) {
                     mediaController.refreshNowPlaying()
                 }
                 overlayUiState.update {
@@ -416,7 +418,12 @@ class StudyOverlayLockService : Service() {
                     )
                 }
                 tick++
-                delay(1000L)
+                val tickDelay = if (snapshot.batterySaverEnabled) {
+                    remaining.coerceIn(1_000L, 15_000L)
+                } else {
+                    1_000L
+                }
+                delay(tickDelay)
             }
         }
     }

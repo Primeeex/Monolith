@@ -1,8 +1,10 @@
 package com.example.system
 
+import com.example.data.CallAllowPolicy
 import com.example.data.CaughtNotificationItem
 import com.example.data.NowPlayingInfo
 import com.example.data.SessionSummaryDialogState
+import com.example.data.TrustedContactEntity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,6 +34,15 @@ object StudyVaultRuntimeBus {
     private val _pendingSessionSummary = MutableStateFlow<SessionSummaryDialogState?>(null)
     val pendingSessionSummary: StateFlow<SessionSummaryDialogState?> = _pendingSessionSummary.asStateFlow()
 
+    private val _whitelistedContacts = MutableStateFlow<List<TrustedContactEntity>>(emptyList())
+    val whitelistedContacts: StateFlow<List<TrustedContactEntity>> = _whitelistedContacts.asStateFlow()
+
+    private val _activeCallPolicy = MutableStateFlow(CallAllowPolicy.ALL_CALLS)
+    val activeCallPolicy: StateFlow<CallAllowPolicy> = _activeCallPolicy.asStateFlow()
+
+    private val _allowCallsDuringLock = MutableStateFlow(true)
+    val allowCallsDuringLock: StateFlow<Boolean> = _allowCallsDuringLock.asStateFlow()
+
     // Prevents legitimate permitted calls from being counted as focus break attempts.
     val isPermittedCallActive = AtomicBoolean(false)
 
@@ -45,6 +56,15 @@ object StudyVaultRuntimeBus {
         if (active) {
             sweepNotificationsAction?.invoke()
         }
+    }
+
+    fun updateWhitelistedContacts(contacts: List<TrustedContactEntity>) {
+        _whitelistedContacts.value = contacts
+    }
+
+    fun updateCallBypassSettings(allowCalls: Boolean, policy: CallAllowPolicy) {
+        _allowCallsDuringLock.value = allowCalls
+        _activeCallPolicy.value = policy
     }
 
     fun postPendingSessionSummary(summary: SessionSummaryDialogState) {

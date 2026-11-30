@@ -28,6 +28,10 @@ enum class CallAllowPolicy(
     val title: String,
     val subtitle: String
 ) {
+    WHITELIST_ONLY(
+        title = "Whitelisted Numbers Only",
+        subtitle = "Only your whitelisted numbers bypass the lock screen; other callers stay sealed out."
+    ),
     ALL_CALLS(
         title = "Allow All Incoming Calls",
         subtitle = "Every phone call rings through while all app alerts stay muted."
@@ -185,7 +189,8 @@ data class ActiveLockSnapshot(
     val focusQuoteText: String = "",
     val focusQuoteAuthor: String = "",
     val focusQuoteTag: String = "",
-    val customTheme: CustomThemeConfig = CustomThemeConfig()
+    val customTheme: CustomThemeConfig = CustomThemeConfig(),
+    val batterySaverEnabled: Boolean = false
 ) {
     fun remainingMillis(nowMillis: Long = System.currentTimeMillis()): Long {
         if (!isLocked) return 0L

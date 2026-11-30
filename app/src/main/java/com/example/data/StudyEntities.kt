@@ -25,7 +25,8 @@ data class TrustedContactEntity(
     val name: String,
     val phoneNumber: String,
     val relationship: String,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val bypassEnabled: Boolean = true
 )
 
 @Entity(tableName = "focus_badges")

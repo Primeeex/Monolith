@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TrustedContactEntity::class,
         FocusBadgeEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class MonolithDatabase : RoomDatabase() {
@@ -42,6 +42,14 @@ abstract class MonolithDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `trusted_contacts` ADD COLUMN `bypassEnabled` INTEGER NOT NULL DEFAULT 1"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MonolithDatabase? = null
 
@@ -52,7 +60,7 @@ abstract class MonolithDatabase : RoomDatabase() {
                     MonolithDatabase::class.java,
                     "monolith_study_vault.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

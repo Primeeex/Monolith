@@ -53,11 +53,12 @@ class StudyLockService : Service() {
                 val typeName = intent.getStringExtra(EXTRA_SOUNDSCAPE) ?: SoundscapeType.OFF.name
                 val type = runCatching { SoundscapeType.valueOf(typeName) }.getOrDefault(SoundscapeType.OFF)
                 val gain = intent.getFloatExtra(EXTRA_SOUNDSCAPE_GAIN, 0.55f)
+                val batterySaver = intent.getBooleanExtra(EXTRA_BATTERY_SAVER, false)
                 soundEngine.setGain(gain)
                 if (type == SoundscapeType.OFF) {
                     soundEngine.stop()
                 } else {
-                    soundEngine.start(type)
+                    soundEngine.start(type, batterySaver = batterySaver)
                 }
                 return START_STICKY
             }
@@ -115,10 +116,13 @@ class StudyLockService : Service() {
                     break
                 }
 
-                // Keep background ambient noise player aligned with user's active toggle & choice
+                // Keep background ambient noise player aligned with user's active toggle, choice & Battery Saver
                 if (snapshot.ambientNoiseEnabled && snapshot.selectedSoundscape != SoundscapeType.OFF) {
                     soundEngine.setGain(snapshot.ambientNoiseVolume)
-                    soundEngine.start(snapshot.selectedSoundscape)
+                    soundEngine.start(
+                        type = snapshot.selectedSoundscape,
+                        batterySaver = snapshot.batterySaverEnabled
+                    )
                 } else {
                     soundEngine.stop()
                 }
@@ -142,10 +146,16 @@ class StudyLockService : Service() {
                         remainingText = formatDuration(remaining),
                         intention = snapshot.intention,
                         allowCalls = snapshot.allowCallsDuringLock,
-                        allowMusic = snapshot.allowMusicDuringLock
+                        allowMusic = snapshot.allowMusicDuringLock,
+                        batterySaver = snapshot.batterySaverEnabled
                     )
                 )
-                delay(5000L)
+                val updateIntervalMillis = if (snapshot.batterySaverEnabled) {
+                    remaining.coerceIn(1_000L, BATTERY_SAVER_UPDATE_INTERVAL_MS)
+                } else {
+                    remaining.coerceIn(1_000L, STANDARD_UPDATE_INTERVAL_MS)
+                }
+                delay(updateIntervalMillis)
             }
         }
     }
@@ -202,7 +212,8 @@ class StudyLockService : Service() {
         remainingText: String,
         intention: String,
         allowCalls: Boolean = true,
-        allowMusic: Boolean = true
+        allowMusic: Boolean = true,
+        batterySaver: Boolean = false
     ): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -220,10 +231,11 @@ class StudyLockService : Service() {
             allowMusic -> "Music permitted"
             else -> "Total silence"
         }
+        val ecoSuffix = if (batterySaver) " • Battery Saver" else ""
         val subtitle = if (intention.isNotBlank()) {
-            "$remainingText left • $intention"
+            "$remainingText left • $intention$ecoSuffix"
         } else {
-            "$remainingText remaining • $exceptionsNote"
+            "$remainingText remaining • $exceptionsNote$ecoSuffix"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_LOCK_STATUS)
@@ -296,6 +308,10 @@ class StudyLockService : Service() {
         const val EXTRA_INTENTION = "extra_intention"
         const val EXTRA_SOUNDSCAPE = "extra_soundscape"
         const val EXTRA_SOUNDSCAPE_GAIN = "extra_soundscape_gain"
+        const val EXTRA_BATTERY_SAVER = "extra_battery_saver"
+
+        private const val STANDARD_UPDATE_INTERVAL_MS = 5_000L
+        private const val BATTERY_SAVER_UPDATE_INTERVAL_MS = 15_000L
 
         fun start(context: Context, endEpochMillis: Long, intention: String) {
             val intent = Intent(context, StudyLockService::class.java).apply {
@@ -319,11 +335,17 @@ class StudyLockService : Service() {
             runCatching { context.startService(intent) }
         }
 
-        fun updateSoundscape(context: Context, type: SoundscapeType, gain: Float) {
+        fun updateSoundscape(
+            context: Context,
+            type: SoundscapeType,
+            gain: Float,
+            batterySaver: Boolean = false
+        ) {
             val intent = Intent(context, StudyLockService::class.java).apply {
                 action = ACTION_SOUNDSCAPE
                 putExtra(EXTRA_SOUNDSCAPE, type.name)
                 putExtra(EXTRA_SOUNDSCAPE_GAIN, gain)
+                putExtra(EXTRA_BATTERY_SAVER, batterySaver)
             }
             runCatching { context.startService(intent) }
         }

@@ -36,6 +36,7 @@ import com.example.system.StudyOverlayLockService
 import com.example.system.StudyReminderScheduler
 import com.example.system.StudyVaultRuntimeBus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +58,7 @@ enum class MainTab {
 
 data class MonolithUiState(
     val selectedTab: MainTab = MainTab.VAULT,
+    val isWhitelistScreenOpen: Boolean = false,
     val selectedPresetId: String = DefaultStudyPresets.first().id,
     val selectedMinutes: Int = 25,
     val selectedBreakMinutes: Int = 5,
@@ -99,7 +101,8 @@ data class MonolithUiState(
     val completedSummary: SessionSummaryDialogState? = null,
     val breakRemainingMillis: Long = 0L,
     val statusBannerMessage: String? = null,
-    val customTheme: CustomThemeConfig = CustomThemeConfig()
+    val customTheme: CustomThemeConfig = CustomThemeConfig(),
+    val batterySaverEnabled: Boolean = false
 )
 
 class MonolithViewModel(application: Application) : AndroidViewModel(application) {
@@ -122,6 +125,7 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
     private val selectedWeekOffset = MutableStateFlow(0)
     private var breakEndEpochMillis: Long = 0L
     private var isFinalizingLock: Boolean = false
+    private var clockTickerJob: Job? = null
 
     init {
         refreshSystemStatus()
@@ -163,6 +167,10 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                         hasStudiedToday = studiedToday,
                         nowMillis = now
                     )
+                    StudyVaultRuntimeBus.updateCallBypassSettings(
+                        allowCalls = snapshot.allowCallsDuringLock,
+                        policy = snapshot.callAllowPolicy
+                    )
                     _uiState.update { state ->
                         val updatedProfile = DopamineEngine.computeProfile(
                             sessions = state.sessionHistory,
@@ -193,7 +201,8 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                             reminderSchedule = snapshot.reminderSchedule,
                             hasStudiedToday = studiedToday,
                             nextReminderEpochMillis = nextTrigger,
-                            customTheme = snapshot.customTheme
+                            customTheme = snapshot.customTheme,
+                            batterySaverEnabled = snapshot.batterySaverEnabled
                         )
                     }
                 }
@@ -202,6 +211,7 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
 
         viewModelScope.launch {
             repository.trustedContactsFlow.collectLatest { contacts ->
+                StudyVaultRuntimeBus.updateWhitelistedContacts(contacts)
                 _uiState.update { it.copy(trustedContacts = contacts) }
             }
         }
@@ -333,11 +343,13 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun startClockTicker() {
-        viewModelScope.launch {
+        clockTickerJob?.cancel()
+        clockTickerJob = viewModelScope.launch {
             var tickCounter = 0
             while (true) {
                 val now = System.currentTimeMillis()
                 val current = _uiState.value
+                var nextDelayMillis = 1_000L
 
                 if (current.activeLock.isLocked) {
                     val remaining = current.activeLock.remainingMillis(now)
@@ -346,7 +358,8 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                     } else {
                         _uiState.update { it.copy(remainingMillis = remaining) }
                     }
-                    if (tickCounter % 3 == 0) {
+                    val refreshMod = if (current.batterySaverEnabled) 2 else 3
+                    if (tickCounter % refreshMod == 0) {
                         mediaController.refreshNowPlaying()
                         _uiState.update {
                             it.copy(
@@ -355,6 +368,10 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                             )
                         }
                     }
+                    if (current.batterySaverEnabled && remaining > 0L) {
+                        // Conserve CPU & UI redraws by updating study progress bar every 15 seconds
+                        nextDelayMillis = remaining.coerceIn(1_000L, 15_000L)
+                    }
                 } else if (breakEndEpochMillis > 0L) {
                     val breakLeft = (breakEndEpochMillis - now).coerceAtLeast(0L)
                     if (breakLeft == 0L) breakEndEpochMillis = 0L
@@ -362,13 +379,21 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 tickCounter++
-                delay(1000L)
+                delay(nextDelayMillis)
             }
         }
     }
 
     fun selectTab(tab: MainTab) {
-        _uiState.update { it.copy(selectedTab = tab) }
+        _uiState.update { it.copy(selectedTab = tab, isWhitelistScreenOpen = false) }
+    }
+
+    fun openWhitelistManager() {
+        _uiState.update { it.copy(isWhitelistScreenOpen = true) }
+    }
+
+    fun closeWhitelistManager() {
+        _uiState.update { it.copy(isWhitelistScreenOpen = false) }
     }
 
     fun selectPreset(preset: StudyPreset) {
@@ -530,6 +555,10 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
 
     fun setAllowCallsDuringLock(allowed: Boolean) {
         _uiState.update { it.copy(allowCallsDuringLock = allowed) }
+        StudyVaultRuntimeBus.updateCallBypassSettings(
+            allowCalls = allowed,
+            policy = _uiState.value.callAllowPolicy
+        )
         viewModelScope.launch {
             repository.updatePreferences(allowCallsDuringLock = allowed)
         }
@@ -556,11 +585,61 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setBatterySaverEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(batterySaverEnabled = enabled) }
+        viewModelScope.launch {
+            repository.updatePreferences(batterySaverEnabled = enabled)
+        }
+        val state = _uiState.value
+        if (state.activeLock.isLocked) {
+            startClockTicker()
+            if (state.ambientNoiseEnabled && state.activeSoundscape != SoundscapeType.OFF) {
+                StudyLockService.updateSoundscape(
+                    context = appContext,
+                    type = state.activeSoundscape,
+                    gain = state.soundscapeGain,
+                    batterySaver = enabled
+                )
+            }
+        }
+        showTransientBanner(
+            if (enabled) {
+                "Battery Saver ON — low-rate ambient pulse & 15s progress updates."
+            } else {
+                "Battery Saver OFF — full-rate ambient audio & 1s progress updates."
+            }
+        )
+    }
+
     fun setCallAllowPolicy(policy: CallAllowPolicy) {
         _uiState.update { it.copy(callAllowPolicy = policy) }
+        StudyVaultRuntimeBus.updateCallBypassSettings(
+            allowCalls = _uiState.value.allowCallsDuringLock,
+            policy = policy
+        )
         viewModelScope.launch {
             repository.updatePreferences(callAllowPolicy = policy)
         }
+    }
+
+    fun activateWhitelistOnlyBypass() {
+        _uiState.update {
+            it.copy(
+                allowCallsDuringLock = true,
+                callAllowPolicy = CallAllowPolicy.WHITELIST_ONLY
+            )
+        }
+        StudyVaultRuntimeBus.updateCallBypassSettings(
+            allowCalls = true,
+            policy = CallAllowPolicy.WHITELIST_ONLY
+        )
+        viewModelScope.launch {
+            repository.updatePreferences(
+                allowCallsDuringLock = true,
+                callAllowPolicy = CallAllowPolicy.WHITELIST_ONLY
+            )
+        }
+        showTransientBanner("Whitelist-Only lock bypass activated.")
     }
 
     fun updateCustomTheme(config: CustomThemeConfig) {
@@ -627,7 +706,8 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                 StudyLockService.updateSoundscape(
                     context = appContext,
                     type = state.activeSoundscape,
-                    gain = state.soundscapeGain
+                    gain = state.soundscapeGain,
+                    batterySaver = state.batterySaverEnabled
                 )
             }
             mediaController.refreshNowPlaying()
@@ -990,7 +1070,8 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
             StudyLockService.updateSoundscape(
                 context = appContext,
                 type = if (enabled) currentType else SoundscapeType.OFF,
-                gain = gain
+                gain = gain,
+                batterySaver = _uiState.value.batterySaverEnabled
             )
         }
     }
@@ -1015,7 +1096,8 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
             StudyLockService.updateSoundscape(
                 context = appContext,
                 type = if (enabled) effectiveType else SoundscapeType.OFF,
-                gain = gain
+                gain = gain,
+                batterySaver = _uiState.value.batterySaverEnabled
             )
         }
     }
@@ -1028,7 +1110,12 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
         }
         val state = _uiState.value
         if (state.activeLock.isLocked && state.ambientNoiseEnabled) {
-            StudyLockService.updateSoundscape(appContext, state.activeSoundscape, clamped)
+            StudyLockService.updateSoundscape(
+                context = appContext,
+                type = state.activeSoundscape,
+                gain = clamped,
+                batterySaver = state.batterySaverEnabled
+            )
         }
     }
 
@@ -1042,10 +1129,40 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
         return launched
     }
 
-    fun addTrustedContact(name: String, phoneNumber: String, relationship: String) {
+    fun addTrustedContact(
+        name: String,
+        phoneNumber: String,
+        relationship: String,
+        bypassEnabled: Boolean = true
+    ) {
         if (name.isBlank() || phoneNumber.isBlank()) return
         viewModelScope.launch {
-            repository.addTrustedContact(name, phoneNumber, relationship)
+            repository.addTrustedContact(
+                name = name,
+                phoneNumber = phoneNumber,
+                relationship = relationship,
+                bypassEnabled = bypassEnabled
+            )
+        }
+    }
+
+    fun updateTrustedContact(contact: TrustedContactEntity) {
+        if (contact.name.isBlank() || contact.phoneNumber.isBlank()) return
+        viewModelScope.launch {
+            repository.updateTrustedContact(
+                id = contact.id,
+                name = contact.name,
+                phoneNumber = contact.phoneNumber,
+                relationship = contact.relationship,
+                bypassEnabled = contact.bypassEnabled,
+                createdAtMillis = contact.createdAtMillis
+            )
+        }
+    }
+
+    fun toggleTrustedContactBypass(id: Long, enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setTrustedContactBypassEnabled(id, enabled)
         }
     }
 
