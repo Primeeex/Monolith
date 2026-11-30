@@ -446,59 +446,73 @@ class SpotifyAuthAndApiClient(context: Context) {
         )
     }
 
-    suspend fun fetchUserPlaylists(limit: Int = 25): SpotifyApiResult<List<SpotifyPlaylistItem>> =
+    suspend fun fetchUserPlaylists(
+        pageSize: Int = DEFAULT_PLAYLIST_PAGE_SIZE,
+        maxPages: Int = MAX_PLAYLIST_PAGES
+    ): SpotifyApiResult<List<SpotifyPlaylistItem>> =
         withContext(Dispatchers.IO) {
             val token = getValidAccessToken()
                 ?: return@withContext SpotifyApiResult.Error("Connect Spotify to load your playlists.")
 
-            val url = "$API_BASE/me/playlists".toHttpUrl().newBuilder()
-                .addQueryParameter("limit", limit.coerceIn(1, 50).toString())
+            val pinned = getPinnedPlaylistIds()
+            val playlistsById = LinkedHashMap<String, SpotifyPlaylistItem>()
+            var nextUrl: String? = "$API_BASE/me/playlists".toHttpUrl().newBuilder()
+                .addQueryParameter("limit", pageSize.coerceIn(1, 50).toString())
+                .addQueryParameter("offset", "0")
                 .build()
+                .toString()
 
-            val request = Request.Builder()
-                .url(url)
-                .header("Authorization", "Bearer $token")
-                .get()
-                .build()
+            var pagesFetched = 0
+            while (!nextUrl.isNullOrBlank() && pagesFetched < maxPages) {
+                val currentUrl = nextUrl
+                if (!isAllowedSpotifyApiUrl(currentUrl)) break
 
-            runCatching {
-                httpClient.newCall(request).execute().use { response ->
-                    val raw = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        return@withContext mapHttpError(response.code, raw, "Could not load Spotify playlists.")
+                val request = Request.Builder()
+                    .url(currentUrl)
+                    .header("Authorization", "Bearer $token")
+                    .get()
+                    .build()
+
+                val pageOutcome = runCatching {
+                    httpClient.newCall(request).execute().use { response ->
+                        val raw = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            return@use mapHttpError(response.code, raw, "Could not load Spotify playlists.")
+                        }
+                        val root = JSONObject(raw)
+                        val parsed = parsePlaylistItems(root.optJSONArray("items"), pinned)
+                        for (item in parsed) {
+                            playlistsById[item.id] = item
+                        }
+                        val rawNext = if (root.isNull("next")) null else root.optString("next").trim()
+                        SpotifyApiResult.Success(rawNext?.takeIf { it.isNotBlank() && isAllowedSpotifyApiUrl(it) })
                     }
-                    val pinned = getPinnedPlaylistIds()
-                    val items = JSONObject(raw).optJSONArray("items") ?: JSONArray()
-                    val result = mutableListOf<SpotifyPlaylistItem>()
-                    for (i in 0 until items.length()) {
-                        val obj = items.optJSONObject(i) ?: continue
-                        val id = obj.optString("id")
-                        val name = obj.optString("name")
-                        val uri = obj.optString("uri")
-                        if (id.isBlank() || name.isBlank() || uri.isBlank()) continue
-                        val count = obj.optJSONObject("tracks")?.optInt("total", 0) ?: 0
-                        val owner = obj.optJSONObject("owner")?.optString("display_name").orEmpty()
-                        result.add(
-                            SpotifyPlaylistItem(
-                                id = id,
-                                name = name,
-                                uri = uri,
-                                trackCount = count,
-                                ownerName = owner,
-                                isPinned = id in pinned
-                            )
-                        )
-                    }
-                    SpotifyApiResult.Success(
-                        result.sortedWith(
-                            compareByDescending<SpotifyPlaylistItem> { it.isPinned }
-                                .thenBy { it.name.lowercase() }
-                        )
-                    )
+                }.getOrElse { err ->
+                    SpotifyApiResult.Error("Playlist load failed: ${err.localizedMessage ?: "network error"}")
                 }
-            }.getOrElse { err ->
-                SpotifyApiResult.Error("Playlist load failed: ${err.localizedMessage ?: "network error"}")
+
+                when (pageOutcome) {
+                    is SpotifyApiResult.Success -> {
+                        pagesFetched++
+                        nextUrl = pageOutcome.data
+                    }
+
+                    is SpotifyApiResult.Error -> {
+                        if (playlistsById.isEmpty()) {
+                            return@withContext pageOutcome
+                        }
+                        // Preserve already-fetched playlists if a later page fails transiently
+                        break
+                    }
+                }
             }
+
+            SpotifyApiResult.Success(
+                playlistsById.values.sortedWith(
+                    compareByDescending<SpotifyPlaylistItem> { it.isPinned }
+                        .thenBy { it.name.lowercase() }
+                )
+            )
         }
 
     suspend fun searchTracksAndPlaylists(query: String): SpotifyApiResult<SpotifySearchResults> =
@@ -551,25 +565,10 @@ class SpotifyAuthAndApiClient(context: Context) {
                         )
                     }
 
-                    val playlists = mutableListOf<SpotifyPlaylistItem>()
-                    val playlistItems = root.optJSONObject("playlists")?.optJSONArray("items") ?: JSONArray()
-                    for (i in 0 until playlistItems.length()) {
-                        val obj = playlistItems.optJSONObject(i) ?: continue
-                        val id = obj.optString("id")
-                        val name = obj.optString("name")
-                        val uri = obj.optString("uri")
-                        if (id.isBlank() || name.isBlank() || uri.isBlank()) continue
-                        playlists.add(
-                            SpotifyPlaylistItem(
-                                id = id,
-                                name = name,
-                                uri = uri,
-                                trackCount = obj.optJSONObject("tracks")?.optInt("total", 0) ?: 0,
-                                ownerName = obj.optJSONObject("owner")?.optString("display_name").orEmpty(),
-                                isPinned = id in pinned
-                            )
-                        )
-                    }
+                    val playlists = parsePlaylistItems(
+                        root.optJSONObject("playlists")?.optJSONArray("items"),
+                        pinned
+                    )
 
                     SpotifyApiResult.Success(
                         SpotifySearchResults(tracks = tracks, playlists = playlists)
@@ -694,8 +693,87 @@ class SpotifyAuthAndApiClient(context: Context) {
 
         private const val TOKEN_ENDPOINT = "https://accounts.spotify.com/api/token"
         private const val API_BASE = "https://api.spotify.com/v1"
+        private const val DEFAULT_PLAYLIST_PAGE_SIZE = 50
+        private const val MAX_PLAYLIST_PAGES = 20
         private const val SCOPES =
             "user-read-playback-state user-modify-playback-state user-read-currently-playing " +
                 "playlist-read-private playlist-read-collaborative user-read-private"
+
+        internal fun isAllowedSpotifyApiUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val parsed = runCatching { url.toHttpUrl() }.getOrNull() ?: return false
+            return parsed.isHttps &&
+                parsed.host.equals("api.spotify.com", ignoreCase = true) &&
+                parsed.encodedPath.startsWith("/v1/")
+        }
+
+        internal fun resolvePlaylistTrackCount(
+            itemsTotal: Int?,
+            tracksTotal: Int?,
+            directTotal: Int?
+        ): Int {
+            return when {
+                itemsTotal != null && itemsTotal >= 0 -> itemsTotal
+                tracksTotal != null && tracksTotal >= 0 -> tracksTotal
+                directTotal != null && directTotal >= 0 -> directTotal
+                else -> -1
+            }
+        }
+
+        internal fun parsePlaylistTrackCount(obj: JSONObject): Int {
+            val itemsObj = obj.optJSONObject("items")
+            val itemsTotal = if (itemsObj != null && itemsObj.has("total") && !itemsObj.isNull("total")) {
+                itemsObj.optInt("total", -1)
+            } else {
+                null
+            }
+
+            val tracksObj = obj.optJSONObject("tracks")
+            val tracksTotal = if (tracksObj != null && tracksObj.has("total") && !tracksObj.isNull("total")) {
+                tracksObj.optInt("total", -1)
+            } else {
+                null
+            }
+
+            val directTotal = if (obj.has("total") && !obj.isNull("total")) {
+                obj.optInt("total", -1)
+            } else {
+                null
+            }
+
+            return resolvePlaylistTrackCount(
+                itemsTotal = itemsTotal,
+                tracksTotal = tracksTotal,
+                directTotal = directTotal
+            )
+        }
+
+        internal fun parsePlaylistItems(
+            items: JSONArray?,
+            pinnedIds: Set<String>
+        ): List<SpotifyPlaylistItem> {
+            if (items == null || items.length() == 0) return emptyList()
+            val result = mutableListOf<SpotifyPlaylistItem>()
+            for (i in 0 until items.length()) {
+                val obj = items.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                val name = obj.optString("name")
+                val uri = obj.optString("uri")
+                if (id.isBlank() || name.isBlank() || uri.isBlank()) continue
+                val count = parsePlaylistTrackCount(obj)
+                val owner = obj.optJSONObject("owner")?.optString("display_name").orEmpty()
+                result.add(
+                    SpotifyPlaylistItem(
+                        id = id,
+                        name = name,
+                        uri = uri,
+                        trackCount = count,
+                        ownerName = owner,
+                        isPinned = id in pinnedIds
+                    )
+                )
+            }
+            return result
+        }
     }
 }

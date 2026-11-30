@@ -44,7 +44,24 @@ data class SpotifyPlaylistItem(
     val trackCount: Int,
     val ownerName: String = "",
     val isPinned: Boolean = false
-)
+) {
+    fun trackCountLabel(): String = when {
+        trackCount > 1 -> "$trackCount tracks"
+        trackCount == 1 -> "1 track"
+        trackCount == 0 -> "0 tracks"
+        else -> ""
+    }
+
+    fun subtitleText(prefix: String? = null): String {
+        val parts = buildList {
+            if (!prefix.isNullOrBlank()) add(prefix)
+            val countText = trackCountLabel()
+            if (countText.isNotBlank()) add(countText)
+            if (ownerName.isNotBlank()) add(ownerName)
+        }
+        return if (parts.isNotEmpty()) parts.joinToString(" • ") else "Spotify playlist"
+    }
+}
 
 data class SpotifyTrackItem(
     val id: String,

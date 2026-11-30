@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.SpotifyAccountState
 import com.example.data.SpotifyDistractionGuardMode
+import com.example.data.SpotifyPlaylistItem
 import com.example.system.SpotifyAuthAndApiClient
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
@@ -93,6 +97,7 @@ fun SpotifyConnectSettingsCard(
     var draftClientId by remember { mutableStateOf(spotifyState.configuredClientId) }
     var showTutorial by remember { mutableStateOf(!spotifyState.isClientIdConfigured) }
     var showClientIdEditor by remember { mutableStateOf(!spotifyState.isConnected) }
+    var playlistFilter by remember { mutableStateOf("") }
 
     LaunchedEffect(spotifyState.configuredClientId) {
         if (spotifyState.configuredClientId != draftClientId) {
@@ -576,73 +581,82 @@ fun SpotifyConnectSettingsCard(
                 }
 
                 if (spotifyState.playlists.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        spotifyState.playlists.take(5).forEach { playlist ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.background,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (playlist.isPinned) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outline
-                                    }
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    IconButton(
-                                        onClick = { onTogglePinPlaylist(playlist.id) },
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
+                    if (spotifyState.playlists.size > 6) {
+                        OutlinedTextField(
+                            value = playlistFilter,
+                            onValueChange = { playlistFilter = it.take(50) },
+                            placeholder = { Text("Filter ${spotifyState.playlists.size} playlists...") },
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            trailingIcon = {
+                                if (playlistFilter.isNotEmpty()) {
+                                    IconButton(onClick = { playlistFilter = "" }) {
                                         Icon(
-                                            imageVector = if (playlist.isPinned) {
-                                                Icons.Default.PushPin
-                                            } else {
-                                                Icons.Outlined.PushPin
-                                            },
-                                            contentDescription = if (playlist.isPinned) "Unpin playlist" else "Pin playlist",
-                                            tint = if (playlist.isPinned) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Clear playlist filter",
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = playlist.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${playlist.trackCount} tracks",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onPlayPlaylistPreview(playlist.uri, playlist.name) },
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PlayArrow,
-                                            contentDescription = "Play ${playlist.name}",
-                                            tint = MaterialTheme.colorScheme.secondary
-                                        )
-                                    }
                                 }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("spotify_settings_playlist_filter")
+                        )
+                    }
+
+                    val filteredPlaylists = remember(spotifyState.playlists, playlistFilter) {
+                        val q = playlistFilter.trim().lowercase()
+                        if (q.isEmpty()) {
+                            spotifyState.playlists
+                        } else {
+                            spotifyState.playlists.filter {
+                                it.name.lowercase().contains(q) || it.ownerName.lowercase().contains(q)
+                            }
+                        }
+                    }
+
+                    if (filteredPlaylists.isEmpty()) {
+                        Text(
+                            text = "No playlists match \"$playlistFilter\".",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (filteredPlaylists.size <= 5) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("spotify_settings_playlist_list")
+                        ) {
+                            filteredPlaylists.forEach { playlist ->
+                                SettingsPlaylistRow(
+                                    playlist = playlist,
+                                    onTogglePinPlaylist = onTogglePinPlaylist,
+                                    onPlayPlaylistPreview = onPlayPlaylistPreview
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(340.dp)
+                                .testTag("spotify_settings_playlist_list")
+                        ) {
+                            items(items = filteredPlaylists, key = { it.id }) { playlist ->
+                                SettingsPlaylistRow(
+                                    playlist = playlist,
+                                    onTogglePinPlaylist = onTogglePinPlaylist,
+                                    onPlayPlaylistPreview = onPlayPlaylistPreview
+                                )
                             }
                         }
                     }
@@ -669,6 +683,82 @@ fun SpotifyConnectSettingsCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsPlaylistRow(
+    playlist: SpotifyPlaylistItem,
+    onTogglePinPlaylist: (String) -> Unit,
+    onPlayPlaylistPreview: (uri: String, title: String) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.background,
+        border = BorderStroke(
+            1.dp,
+            if (playlist.isPinned) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.outline
+            }
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            IconButton(
+                onClick = { onTogglePinPlaylist(playlist.id) },
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = if (playlist.isPinned) {
+                        Icons.Default.PushPin
+                    } else {
+                        Icons.Outlined.PushPin
+                    },
+                    contentDescription = if (playlist.isPinned) "Unpin playlist" else "Pin playlist",
+                    tint = if (playlist.isPinned) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playlist.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = playlist.subtitleText(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = { onPlayPlaylistPreview(playlist.uri, playlist.name) },
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "Play ${playlist.name}",
+                    tint = MaterialTheme.colorScheme.secondary
+                )
             }
         }
     }

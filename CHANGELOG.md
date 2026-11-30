@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-11-30
+
+### Fixed
+- **All Spotify Playlists Loaded**: Updated `SpotifyAuthAndApiClient.fetchUserPlaylists()` to paginate across Spotify's `/v1/me/playlists` pages (`limit=50`, following validated `https://api.spotify.com/v1/...` `next` links up to 1,000 playlists) and removed the hardcoded 5–6 playlist UI caps in both **Shield & Calls → Spotify Focus Bridge** and the **Focus Jukebox** drawer, adding scrollable virtualized lists and instant local playlist filtering.
+- **Spotify Track Count Display (`0 tracks` Bug)**: Added compatibility for Spotify's 2026 Web API playlist schema (`items.total`) alongside legacy `tracks.total` in both library loading and Spotify search results, and formatted omitted counts cleanly instead of displaying `0 tracks`.
+- **In-Place APK Update Conflicts**: Incremented `versionCode` to `3` (`versionName = "2.1.0"`) and hardened `.github/workflows/release.yml` so release builds never silently generate a random ephemeral keystore, normalizing Base64 decoding and publishing the signing certificate's SHA-256 fingerprint in release notes.
+
 ## [2.0.0] - 2026-11-30
 
 ### Added

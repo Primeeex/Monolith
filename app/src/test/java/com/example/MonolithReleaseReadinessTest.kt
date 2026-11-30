@@ -89,4 +89,41 @@ class MonolithReleaseReadinessTest {
         assertEquals(StudyVaultRuntimeBus.MAX_LOCKED_JUKEBOX_PICKS, StudyVaultRuntimeBus.jukeboxPicksRemaining.value)
         assertEquals(0, StudyVaultRuntimeBus.getJukeboxCooldownRemainingSeconds())
     }
+
+    @Test
+    fun `spotify playlist json parser reads both 2026 items total and legacy tracks total`() {
+        val payload = org.json.JSONArray(
+            """
+            [
+              {
+                "id": "pl_2026",
+                "name": "Deep Focus",
+                "uri": "spotify:playlist:pl_2026",
+                "items": { "href": "https://api.spotify.com/v1/playlists/pl_2026/items", "total": 42 },
+                "owner": { "display_name": "Scholar" }
+              },
+              {
+                "id": "pl_legacy",
+                "name": "Ambient Rain",
+                "uri": "spotify:playlist:pl_legacy",
+                "tracks": { "href": "https://api.spotify.com/v1/playlists/pl_legacy/tracks", "total": 19 },
+                "owner": { "display_name": "Monolith" }
+              },
+              {
+                "id": "pl_omitted",
+                "name": "Followed Mix",
+                "uri": "spotify:playlist:pl_omitted",
+                "owner": { "display_name": "Spotify" }
+              }
+            ]
+            """.trimIndent()
+        )
+
+        val parsed = SpotifyAuthAndApiClient.parsePlaylistItems(payload, setOf("pl_2026"))
+        assertEquals(3, parsed.size)
+        assertEquals(42, parsed[0].trackCount)
+        assertTrue(parsed[0].isPinned)
+        assertEquals(19, parsed[1].trackCount)
+        assertEquals(-1, parsed[2].trackCount)
+    }
 }

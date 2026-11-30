@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -659,10 +661,10 @@ fun FocusMusicPlayerContent(
                                         }
                                     )
                                 }
-                                spotifySearchResults.playlists.take(2).forEach { pl ->
+                                spotifySearchResults.playlists.take(4).forEach { pl ->
                                     MonochromeJukeboxRow(
                                         title = pl.name,
-                                        subtitle = "Playlist • ${pl.trackCount} tracks",
+                                        subtitle = pl.subtitleText(prefix = "Playlist"),
                                         isPinned = pl.isPinned,
                                         enabled = canPickNow,
                                         onClick = {
@@ -673,25 +675,96 @@ fun FocusMusicPlayerContent(
                                 }
                             }
 
-                            // User's Pinned & Saved Study Playlists
+                            // User's Pinned & Saved Study Playlists (All loaded playlists)
                             if (spotifyPlaylists.isNotEmpty()) {
+                                var localPlaylistFilter by remember { mutableStateOf("") }
+                                val filteredPlaylists = remember(spotifyPlaylists, localPlaylistFilter) {
+                                    val q = localPlaylistFilter.trim().lowercase()
+                                    if (q.isEmpty()) {
+                                        spotifyPlaylists
+                                    } else {
+                                        spotifyPlaylists.filter {
+                                            it.name.lowercase().contains(q) || it.ownerName.lowercase().contains(q)
+                                        }
+                                    }
+                                }
+
                                 Text(
-                                    text = "YOUR STUDY PLAYLISTS",
+                                    text = "YOUR STUDY PLAYLISTS (${spotifyPlaylists.size})",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                spotifyPlaylists.take(6).forEach { playlist ->
-                                    MonochromeJukeboxRow(
-                                        title = playlist.name,
-                                        subtitle = "${playlist.trackCount} tracks" +
-                                            if (playlist.ownerName.isNotBlank()) " • ${playlist.ownerName}" else "",
-                                        isPinned = playlist.isPinned,
-                                        enabled = canPickNow,
-                                        onClick = {
-                                            onPlaySpotifyUri(playlist.uri, playlist.name)
-                                            if (isLockedMode) showJukebox = false
-                                        }
+
+                                if (allowInlineSearchInput && spotifyPlaylists.size > 6) {
+                                    OutlinedTextField(
+                                        value = localPlaylistFilter,
+                                        onValueChange = { localPlaylistFilter = it.take(50) },
+                                        placeholder = { Text("Filter your playlists...") },
+                                        singleLine = true,
+                                        trailingIcon = {
+                                            if (localPlaylistFilter.isNotEmpty()) {
+                                                IconButton(onClick = { localPlaylistFilter = "" }) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Close,
+                                                        contentDescription = "Clear playlist filter",
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("spotify_jukebox_playlist_filter")
                                     )
+                                }
+
+                                if (filteredPlaylists.isEmpty()) {
+                                    Text(
+                                        text = "No playlists match \"$localPlaylistFilter\".",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else if (filteredPlaylists.size <= 5) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("spotify_jukebox_playlist_list")
+                                    ) {
+                                        filteredPlaylists.forEach { playlist ->
+                                            MonochromeJukeboxRow(
+                                                title = playlist.name,
+                                                subtitle = playlist.subtitleText(),
+                                                isPinned = playlist.isPinned,
+                                                enabled = canPickNow,
+                                                onClick = {
+                                                    onPlaySpotifyUri(playlist.uri, playlist.name)
+                                                    if (isLockedMode) showJukebox = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    LazyColumn(
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(260.dp)
+                                            .testTag("spotify_jukebox_playlist_list")
+                                    ) {
+                                        items(items = filteredPlaylists, key = { it.id }) { playlist ->
+                                            MonochromeJukeboxRow(
+                                                title = playlist.name,
+                                                subtitle = playlist.subtitleText(),
+                                                isPinned = playlist.isPinned,
+                                                enabled = canPickNow,
+                                                onClick = {
+                                                    onPlaySpotifyUri(playlist.uri, playlist.name)
+                                                    if (isLockedMode) showJukebox = false
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             } else if (!hasSearchResults) {
                                 Text(
