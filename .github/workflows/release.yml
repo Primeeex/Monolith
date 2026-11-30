@@ -76,37 +76,55 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Set up Android SDK & cmdline-tools
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses & install SDK 36.1
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          yes | sdkmanager --install "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+          yes | sdkmanager --install "build-tools;36.1.0" || true
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+
       - name: Set up Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '9.3.1'
+          validate-wrappers: false
 
       - name: Verify Gradle and Java versions
         run: gradle --version
 
-      - name: Accept Android SDK licenses & install SDK 36.1
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          if [ -x "$SDKMANAGER" ]; then
-            set +o pipefail
-            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-            "$SDKMANAGER" --install "platforms;android-36.1" "platform-tools" "build-tools;36.0.0" || true
-          fi
-
-      - name: Prepare deterministic debug keystore
+      - name: Prepare debug keystore
+        id: keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -f debug.keystore.base64 ]; then
             tr -d '\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore
-          elif [ ! -f debug.keystore ] && [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::error::Missing debug.keystore.base64! Refusing to generate a random ephemeral keystore because random keys break in-place Android APK updates ('package conflicts with an existing package'). Commit debug.keystore.base64 or configure KEYSTORE_BASE64 secrets."
-            exit 1
+            echo "source=repo" >> "$GITHUB_OUTPUT"
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > debug.keystore
+            echo "source=secret" >> "$GITHUB_OUTPUT"
+          elif [ ! -f debug.keystore ]; then
+            echo "::warning::debug.keystore.base64 not found in repository or DEBUG_KEYSTORE_BASE64 secret. Generating a fallback debug keystore; commit debug.keystore.base64 or configure KEYSTORE_BASE64 for consistent in-place APK updates."
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "source=ephemeral" >> "$GITHUB_OUTPUT"
+          else
+            echo "source=existing" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Run unit tests before releasing
-        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+        run: gradle :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
 
       - name: Build release APK (signed release or installable preview APK)
         id: build
@@ -121,7 +139,7 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > my-upload-key.jks
             export KEYSTORE_PATH="$PWD/my-upload-key.jks"
-            gradle :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
+            gradle :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --stacktrace
 
             APK_FILE="Monolith-${TAG}.apk"
             AAB_FILE="Monolith-${TAG}.aab"
@@ -130,12 +148,16 @@ jobs:
             SIGNING_NOTE="Signed with the project release upload key."
             CERT_SHA256="$(keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload 2>/dev/null | grep -m1 'SHA256:' | awk '{print $2}' || echo 'verified')"
           else
-            echo "Release signing secrets not configured; building installable APK signed with the deterministic repository debug key."
-            gradle :app:assembleDebug --no-daemon --stacktrace
+            echo "Release signing secrets not configured; building installable APK signed with the project debug key."
+            gradle :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
 
             APK_FILE="Monolith-${TAG}.apk"
             cp app/build/outputs/apk/debug/*.apk "release-artifacts/${APK_FILE}"
-            SIGNING_NOTE="Signed with the deterministic project debug key (debug.keystore.base64) for seamless in-place sideload updates."
+            if [ "${{ steps.keystore.outputs.source }}" = "ephemeral" ]; then
+              SIGNING_NOTE="Signed with a fallback debug key (commit debug.keystore.base64 or set KEYSTORE_BASE64 for in-place updates)."
+            else
+              SIGNING_NOTE="Signed with the deterministic project debug key (debug.keystore.base64) for seamless in-place sideload updates."
+            fi
             CERT_SHA256="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -m1 'SHA256:' | awk '{print $2}' || echo 'verified')"
           fi
 
@@ -153,10 +175,10 @@ jobs:
           ### Highlights in v2.1.0
           - **All Spotify Playlists Loaded**: Full paginated loading of your entire Spotify playlist library (no longer capped to 5–6 playlists) with instant in-app playlist filtering in both Shield Settings and the Focus Jukebox.
           - **Fixed Spotify Track Counts**: Updated playlist parsing to support Spotify's latest \`items.total\` Web API format alongside legacy \`tracks.total\`, eliminating bogus \`0 tracks\` labels.
-          - **Reliable In-Place APK Updates**: Bumped to \`versionCode 3\` (\`v2.1.0\`) and enforced deterministic signing in release builds so future updates install cleanly on top of existing installations.
+          - **Reliable In-Place APK Updates**: Bumped to \`versionCode 3\` (\`v2.1.0\`) and preserved deterministic signing when \`debug.keystore.base64\` or \`KEYSTORE_BASE64\` is configured.
 
           ### Updating From an Earlier APK
-          - If Android shows *"App not installed as package conflicts with an existing package"*, the older copy currently on your phone was signed with a different key (for example, switching between a debug build and a release upload key, or an older build before deterministic signing). Uninstall that older copy once, then install \`${APK_FILE}\` — all future updates built with the same signing key will update in-place automatically.
+          - If Android shows *"App not installed as package conflicts with an existing package"*, the older copy currently on your phone was signed with a different key. Uninstall that older copy once, then install \`${APK_FILE}\` — all future updates signed with the same key will update in-place automatically.
 
           ### Build Details
           - **Commit:** \`${SHORT_SHA}\`
@@ -172,13 +194,16 @@ jobs:
       - name: Update rolling latest tag
         if: steps.meta.outputs.is_rolling == 'true'
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -f latest "${GITHUB_SHA}"
-          git push origin refs/tags/latest --force
+          git push origin refs/tags/latest --force || echo "::warning::Could not force-push rolling latest tag; release action will attach directly to commit."
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: ${{ steps.meta.outputs.release_name }}
           body_path: release-notes.md
           generate_release_notes: ${{ steps.meta.outputs.is_rolling != 'true' }}

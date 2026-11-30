@@ -7,6 +7,7 @@ import com.example.data.SpotifyApiResult
 import com.example.data.SpotifyDistractionGuardMode
 import com.example.system.SpotifyAuthAndApiClient
 import com.example.system.StudyVaultRuntimeBus
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -32,6 +33,11 @@ class MonolithReleaseReadinessTest {
         StudyVaultRuntimeBus.setLockActive(false)
     }
 
+    @After
+    fun tearDown() {
+        StudyVaultRuntimeBus.setLockActive(false)
+    }
+
     @Test
     fun `custom spotify client id validation rejects malformed input and accepts 32-char hex id`() {
         val badResult = spotifyClient.saveCustomClientId("not valid!@#")
@@ -47,11 +53,13 @@ class MonolithReleaseReadinessTest {
 
         val authIntent = spotifyClient.buildAuthorizationIntent()
         assertNotNull(authIntent)
-        val authUrl = authIntent?.data.toString()
+        val authUri = authIntent?.data
+        assertNotNull(authUri)
+        val authUrl = authUri.toString()
         assertTrue(authUrl.startsWith("https://accounts.spotify.com/authorize"))
-        assertTrue(authUrl.contains("client_id=$validId"))
-        assertTrue(authUrl.contains("code_challenge_method=S256"))
-        assertTrue(authUrl.contains("redirect_uri=monolith%3A%2F%2Fspotify-callback"))
+        assertEquals(validId, authUri?.getQueryParameter("client_id"))
+        assertEquals("S256", authUri?.getQueryParameter("code_challenge_method"))
+        assertEquals(SpotifyAuthAndApiClient.REDIRECT_URI, authUri?.getQueryParameter("redirect_uri"))
 
         spotifyClient.clearCustomClientId()
         assertFalse(spotifyClient.isUsingCustomClientId())

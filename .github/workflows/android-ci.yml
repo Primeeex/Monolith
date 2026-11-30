@@ -29,28 +29,34 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Set up Android SDK & cmdline-tools
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses & install SDK 36.1
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          yes | sdkmanager --install "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+          yes | sdkmanager --install "build-tools;36.1.0" || true
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+
       - name: Set up Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '9.3.1'
+          validate-wrappers: false
 
       - name: Verify Gradle and Java versions
         run: gradle --version
 
-      - name: Accept Android SDK licenses & install SDK 36.1
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          if [ -x "$SDKMANAGER" ]; then
-            set +o pipefail
-            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-            "$SDKMANAGER" --install "platforms;android-36.1" "platform-tools" "build-tools;36.0.0" || true
-          fi
-
       - name: Prepare debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -f debug.keystore.base64 ]; then
             tr -d '\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > debug.keystore
           elif [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
@@ -64,7 +70,16 @@ jobs:
           fi
 
       - name: Assemble Debug APK & Run Unit Tests
-        run: gradle :app:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace
+        run: gradle :app:assembleDebug :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
+
+      - name: Upload Unit Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
