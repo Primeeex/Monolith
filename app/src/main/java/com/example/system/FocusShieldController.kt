@@ -178,21 +178,21 @@ class FocusShieldController(private val context: Context) {
 
     /**
      * Launches the native Phone Dialer pre-filled with [phoneNumber].
-     * Zero dangerous call permissions required; marks permitted call active so returning
-     * to the vault is seamless.
+     * Zero dangerous call permissions required; starts a strict 15-second Call Mode
+     * grace window so exiting the dialer without placing a real call auto-reseals the lock.
      */
     fun dialNumber(phoneNumber: String): Boolean {
         val sanitized = phoneNumber.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
         if (sanitized.isBlank()) return false
-        StudyVaultRuntimeBus.isPermittedCallActive.set(true)
         val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$sanitized")).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return runCatching {
+            StudyVaultRuntimeBus.startPermittedCallGraceWindow()
             context.startActivity(intent)
             true
         }.getOrElse {
-            StudyVaultRuntimeBus.isPermittedCallActive.set(false)
+            StudyVaultRuntimeBus.clearCallModeState()
             false
         }
     }

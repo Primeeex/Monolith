@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v1.0.0 or latest)'
+        description: 'Release tag name (e.g. v2.0.0 or latest)'
         required: false
-        default: 'v1.0.0'
+        default: 'v2.0.0'
         type: string
 
 permissions:
@@ -39,7 +39,7 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ github.event.inputs.tag }}"
             if [ -z "$TAG" ]; then
-              TAG="v1.0.0"
+              TAG="v2.0.0"
             fi
           elif [ "${{ github.ref_type }}" = "tag" ]; then
             TAG="${GITHUB_REF_NAME}"
@@ -153,6 +153,12 @@ jobs:
           1. Under **Assets** below, download **\`${APK_FILE}\`** directly on your Android phone (Android 7.0 / API 24 or newer).
           2. Tap the downloaded APK file and enable **Install unknown apps** for your browser or file manager if prompted.
           3. Open **Monolith** and visit the **Shield** tab to grant **Display Over Other Apps**, **Do Not Disturb**, and **Notification Listener** permissions for full lock protection.
+          4. *(Optional)* To connect Spotify inside Monolith, open **Shield → Spotify Focus Bridge** and follow the built-in 2-minute tutorial to paste your free Spotify Developer Client ID.
+
+          ### Highlights in v2.0.0
+          - Upgraded distraction-free Music Player (Shuffle, Repeat Off/All/One, live progress scrubber, -10s/+10s quick seek)
+          - Distraction-free **Spotify Focus Jukebox** (OAuth 2.0 PKCE, in-app Client ID setting + 3-step setup guide, monochrome UI, 3-pick session budget & Pinned Playlists Only mode)
+          - Hardened anti-bypass Call Mode watchdog, Call Bypass Whitelist Manager, Battery Saver Mode, Custom Theme Studio, Weekly Study Summary Bar Chart & Room Focus Badges
 
           ### Build Details
           - **Commit:** \`${SHORT_SHA}\`

@@ -2,11 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Normal permissions for DND enforcement, haptics, boot recovery, and active session keepalive -->
+    <!-- Normal permissions for DND enforcement, haptics, boot recovery, active session keepalive, and Spotify Web API -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Foreground service permissions for reliable lock timer and built-in focus soundscapes -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -31,6 +33,11 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.APP_MUSIC" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <package android:name="com.spotify.music" />
     </queries>
 
     <application
@@ -49,11 +56,21 @@
             android:label="@string/app_name"
             android:launchMode="singleTask"
             android:lockTaskMode="normal"
+            android:resizeableActivity="false"
             android:showWhenLocked="true"
             android:theme="@style/Theme.Monolith">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Spotify OAuth 2.0 PKCE callback deep link -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="spotify-callback"
+                    android:scheme="monolith" />
             </intent-filter>
         </activity>
 

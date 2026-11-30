@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-11-30
+
+### Added
+- **In-App Spotify Client ID Settings & 2-Minute Setup Guide**: Configure your free Spotify Developer Client ID right inside **Shield & Calls → Spotify Focus Bridge** with a collapsible 3-step setup tutorial, 1-tap Redirect URI copy (`monolith://spotify-callback`), and direct link to the Spotify Developer Dashboard — no client secret or rebuild required.
+- **Upgraded Distraction-Free Music Player & Spotify Account Integration**: Full transport controls including **Shuffle**, **Repeat (Off / All / Track)**, **`-10s` / `+10s` Quick Seek**, and a live seekable track scrubber with timestamps across both the Lock Vault and Overlay Lock screens.
+- **Spotify OAuth 2.0 PKCE Focus Jukebox**: Connect your Spotify account to browse pinned study playlists or search and play tracks directly inside Monolith with a calm monochrome, text-only UI, 3-pick per-session focus budget, 10-second settle cooldown, auto-collapse on play, and an optional **Pinned Playlists Only While Locked** mode.
+- **Hardened Anti-Bypass Security**: Enforced a 15-second Call Mode grace window with zero-permission active-call audio detection (`AudioManager.mode`), 30-second anti-spam Call Mode cooldown, in-overlay guarded dialer, monotonic `elapsedRealtime` timer immune to system clock tampering, split-screen lockout, overlay self-healing, and persistent Friction Guard wrong-answer cooldowns.
+- **Call Bypass Whitelist Management, Battery Saver, Room Focus Badges, Weekly Study Summary Bar Chart, Custom Theme Studio, Motivational Study Quotes & Celebration Particles**.
+- **Release & Publishing Readiness**: Added `PRIVACY.md`, excluded Spotify OAuth session tokens from Android Auto Backup and device transfer (`backup_rules.xml`, `data_extraction_rules.xml`), added Room/OkHttp ProGuard/R8 rules (`proguard-rules.pro`), updated GitHub Release workflow defaults to `v2.0.0`, and expanded unit/Robolectric release tests.
+
 ## [1.0.0] - 2026-11-29
 
 ### Added

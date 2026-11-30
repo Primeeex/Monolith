@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
@@ -23,12 +24,17 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
+import com.example.data.CallAllowPolicy
 import com.example.data.DopamineEngine
 import com.example.data.LockStateStore
 import com.example.data.MonolithDatabase
+import com.example.data.PhoneNumberMatcher
+import com.example.data.RepeatMode
 import com.example.data.SecurityHashUtil
 import com.example.data.SessionSummaryDialogState
 import com.example.data.SoundscapeType
+import com.example.data.SpotifyApiResult
+import com.example.data.SpotifySearchResults
 import com.example.data.StrictnessMode
 import com.example.data.StudyQuoteLibrary
 import com.example.data.StudySessionEntity
@@ -63,11 +69,15 @@ class StudyOverlayLockService : Service() {
     private lateinit var lockStateStore: LockStateStore
     private lateinit var shieldController: FocusShieldController
     private lateinit var mediaController: MediaPlaybackController
+    private lateinit var spotifyClient: SpotifyAuthAndApiClient
 
     private var overlayView: ComposeView? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var tickerJob: Job? = null
+    private var guardAlertJob: Job? = null
     private var isEndingSession = false
+    private var callConfirmedActive = false
+    private var noCallStreakSeconds = 0
 
     private val overlayUiState = MutableStateFlow(OverlayUiState())
 
@@ -77,6 +87,7 @@ class StudyOverlayLockService : Service() {
         lockStateStore = LockStateStore(applicationContext)
         shieldController = FocusShieldController(applicationContext)
         mediaController = MediaPlaybackController(applicationContext)
+        spotifyClient = SpotifyAuthAndApiClient(applicationContext)
         ensureChannel()
     }
 
@@ -88,15 +99,24 @@ class StudyOverlayLockService : Service() {
             }
 
             ACTION_MINIMIZE_FOR_CALL -> {
-                if (overlayUiState.value.snapshot.allowCallsDuringLock) {
+                if (overlayUiState.value.snapshot.allowCallsDuringLock ||
+                    StudyVaultRuntimeBus.isPermittedCallActive.get()
+                ) {
+                    if (StudyVaultRuntimeBus.getCallModeGraceRemainingMillis() <= 0L) {
+                        StudyVaultRuntimeBus.startPermittedCallGraceWindow()
+                    }
+                    callConfirmedActive = AntiBypassGuard.isRealPhoneCallActive(applicationContext)
+                    noCallStreakSeconds = 0
                     switchOverlayWindowMode(minimizedForCall = true)
                 }
                 return START_STICKY
             }
 
             ACTION_RESTORE_FULL -> {
-                StudyVaultRuntimeBus.isPermittedCallActive.set(false)
+                StudyVaultRuntimeBus.clearCallModeState()
                 StudyVaultRuntimeBus.setIncomingCallDetected(false)
+                callConfirmedActive = false
+                noCallStreakSeconds = 0
                 switchOverlayWindowMode(minimizedForCall = false)
                 return START_STICKY
             }
@@ -164,34 +184,58 @@ class StudyOverlayLockService : Service() {
                         state = state,
                         onTogglePlayPause = {
                             if (state.snapshot.allowMusicDuringLock) {
-                                mediaController.togglePlayPause()
-                                serviceScope.launch {
-                                    delay(160L)
-                                    mediaController.refreshNowPlaying()
-                                }
+                                handleOverlayTogglePlayPause()
                             }
                         },
                         onSkipPrevious = {
                             if (state.snapshot.allowMusicDuringLock) {
-                                mediaController.skipPrevious()
-                                serviceScope.launch {
-                                    delay(200L)
-                                    mediaController.refreshNowPlaying()
-                                }
+                                handleOverlaySkip(next = false)
                             }
                         },
                         onSkipNext = {
                             if (state.snapshot.allowMusicDuringLock) {
-                                mediaController.skipNext()
-                                serviceScope.launch {
-                                    delay(200L)
-                                    mediaController.refreshNowPlaying()
+                                handleOverlaySkip(next = true)
+                            }
+                        },
+                        onSeekTo = { positionMs ->
+                            if (state.snapshot.allowMusicDuringLock) {
+                                handleOverlaySeekTo(positionMs)
+                            }
+                        },
+                        onSeekBy = { deltaMs ->
+                            if (state.snapshot.allowMusicDuringLock) {
+                                val np = StudyVaultRuntimeBus.nowPlaying.value
+                                val target = if (np.durationMillis > 0L) {
+                                    (np.positionMillis + deltaMs).coerceIn(0L, np.durationMillis)
+                                } else {
+                                    (np.positionMillis + deltaMs).coerceAtLeast(0L)
                                 }
+                                handleOverlaySeekTo(target)
+                            }
+                        },
+                        onToggleShuffle = {
+                            if (state.snapshot.allowMusicDuringLock) {
+                                handleOverlayToggleShuffle()
+                            }
+                        },
+                        onCycleRepeat = {
+                            if (state.snapshot.allowMusicDuringLock) {
+                                handleOverlayCycleRepeat()
                             }
                         },
                         onChangeVolume = { fraction ->
                             mediaController.setVolumeFraction(fraction)
                             overlayUiState.update { it.copy(mediaVolume = fraction) }
+                        },
+                        onSearchSpotify = { query ->
+                            if (state.snapshot.allowMusicDuringLock) {
+                                handleOverlaySearchSpotify(query)
+                            }
+                        },
+                        onPlaySpotifyUri = { uri, label ->
+                            if (state.snapshot.allowMusicDuringLock) {
+                                handleOverlayPlaySpotifyUri(uri, label)
+                            }
                         },
                         onToggleAmbientNoise = { enabled ->
                             updateAmbientNoise(
@@ -214,10 +258,12 @@ class StudyOverlayLockService : Service() {
                                 volume = volume
                             )
                         },
-                        onOpenPhoneDialer = { openDialerFromOverlay() },
+                        onDialNumber = { number -> dialNumberFromOverlay(number) },
                         onRestoreFullOverlay = {
-                            StudyVaultRuntimeBus.isPermittedCallActive.set(false)
+                            StudyVaultRuntimeBus.clearCallModeState()
                             StudyVaultRuntimeBus.setIncomingCallDetected(false)
+                            callConfirmedActive = false
+                            noCallStreakSeconds = 0
                             switchOverlayWindowMode(minimizedForCall = false)
                         },
                         onRefreshQuote = {
@@ -357,7 +403,7 @@ class StudyOverlayLockService : Service() {
                     overlayUiState.update {
                         it.copy(
                             snapshot = snapshot,
-                            remainingMillis = snapshot.remainingMillis(),
+                            remainingMillis = AntiBypassGuard.remainingMillisStrict(applicationContext, snapshot),
                             ambientNoiseEnabled = snapshot.ambientNoiseEnabled,
                             activeSoundscape = snapshot.selectedSoundscape,
                             ambientVolume = snapshot.ambientNoiseVolume
@@ -374,6 +420,16 @@ class StudyOverlayLockService : Service() {
             }
 
             launch {
+                MonolithDatabase.getInstance(applicationContext)
+                    .trustedContactDao()
+                    .getAllContacts()
+                    .collectLatest { contacts ->
+                        StudyVaultRuntimeBus.updateWhitelistedContacts(contacts)
+                        overlayUiState.update { it.copy(trustedContacts = contacts) }
+                    }
+            }
+
+            launch {
                 StudyVaultRuntimeBus.nowPlaying.collectLatest { np ->
                     overlayUiState.update { it.copy(nowPlaying = np) }
                 }
@@ -386,14 +442,58 @@ class StudyOverlayLockService : Service() {
             }
 
             launch {
+                StudyVaultRuntimeBus.spotifyConnected.collectLatest { connected ->
+                    overlayUiState.update { it.copy(spotifyConnected = connected) }
+                }
+            }
+
+            launch {
+                StudyVaultRuntimeBus.spotifyPlaylists.collectLatest { playlists ->
+                    overlayUiState.update { it.copy(spotifyPlaylists = playlists) }
+                }
+            }
+
+            launch {
+                StudyVaultRuntimeBus.spotifyGuardMode.collectLatest { guardMode ->
+                    overlayUiState.update { it.copy(spotifyGuardMode = guardMode) }
+                }
+            }
+
+            launch {
+                StudyVaultRuntimeBus.jukeboxPicksRemaining.collectLatest { picksLeft ->
+                    overlayUiState.update { it.copy(jukeboxPicksRemaining = picksLeft) }
+                }
+            }
+
+            launch {
+                if (spotifyClient.isConnected() && StudyVaultRuntimeBus.spotifyPlaylists.value.isEmpty()) {
+                    when (val pl = spotifyClient.fetchUserPlaylists()) {
+                        is SpotifyApiResult.Success -> {
+                            StudyVaultRuntimeBus.updateSpotifyRuntime(
+                                connected = true,
+                                playlists = pl.data,
+                                guardMode = spotifyClient.getGuardMode()
+                            )
+                        }
+                        is SpotifyApiResult.Error -> Unit
+                    }
+                }
+            }
+
+            launch {
                 StudyVaultRuntimeBus.incomingCallDetected.collectLatest { incomingCall ->
                     if (incomingCall && overlayView != null && overlayUiState.value.snapshot.allowCallsDuringLock) {
+                        StudyVaultRuntimeBus.startPermittedCallGraceWindow()
+                        callConfirmedActive = true
+                        noCallStreakSeconds = 0
                         switchOverlayWindowMode(minimizedForCall = true)
                     }
                 }
             }
 
-            // Wall-clock countdown sync: 1s normally, or 15s eco interval in Battery Saver mode
+            // Countdown + Anti-Bypass Call Mode Watchdog:
+            // Forces 1s monitoring whenever Call Mode is open (even in Battery Saver) so exiting
+            // the dialer without placing a real call immediately slams the overlay back down.
             var tick = 0
             while (isActive) {
                 val snapshot = lockStateStore.getSnapshot()
@@ -401,24 +501,78 @@ class StudyOverlayLockService : Service() {
                     teardownOverlayAndStop()
                     break
                 }
-                val remaining = snapshot.remainingMillis()
+                val remaining = AntiBypassGuard.remainingMillisStrict(applicationContext, snapshot)
                 if (remaining <= 0L) {
                     endStudySessionFromOverlay(endedEarly = false)
                     break
                 }
+
+                var graceRemainingSec = 0
+                if (overlayUiState.value.isMinimizedForCall) {
+                    val realCallActive = AntiBypassGuard.isRealPhoneCallActive(applicationContext)
+                    if (realCallActive) {
+                        callConfirmedActive = true
+                        noCallStreakSeconds = 0
+                    } else if (callConfirmedActive) {
+                        noCallStreakSeconds += 1
+                        if (noCallStreakSeconds >= AntiBypassGuard.POST_CALL_RESEAL_GRACE_SECONDS) {
+                            callConfirmedActive = false
+                            noCallStreakSeconds = 0
+                            StudyVaultRuntimeBus.clearCallModeState()
+                            StudyVaultRuntimeBus.setIncomingCallDetected(false)
+                            switchOverlayWindowMode(minimizedForCall = false)
+                            showGuardAlert("Call ended — Study Vault auto-resealed.")
+                        }
+                    } else {
+                        val graceRemMs = StudyVaultRuntimeBus.getCallModeGraceRemainingMillis()
+                        graceRemainingSec = ((graceRemMs + 999L) / 1000L).toInt()
+                        if (graceRemMs <= 0L) {
+                            // User entered Call Mode and exited / didn't place a real call within 15s!
+                            callConfirmedActive = false
+                            noCallStreakSeconds = 0
+                            StudyVaultRuntimeBus.clearCallModeState()
+                            StudyVaultRuntimeBus.setIncomingCallDetected(false)
+                            StudyVaultRuntimeBus.applyCallModeAbuseCooldown()
+                            lockStateStore.incrementLeaveAttempts()
+                            switchOverlayWindowMode(minimizedForCall = false)
+                            showGuardAlert("No active call detected — Vault auto-resealed (30s Call Mode cooldown).")
+                        }
+                    }
+                } else {
+                    callConfirmedActive = false
+                    noCallStreakSeconds = 0
+                }
+
+                val cooldownSec = StudyVaultRuntimeBus.getCallModeCooldownRemainingSeconds()
+                val jukeboxCooldownSec = StudyVaultRuntimeBus.getJukeboxCooldownRemainingSeconds()
                 val refreshMod = if (snapshot.batterySaverEnabled) 2 else 3
                 if (tick % refreshMod == 0) {
                     mediaController.refreshNowPlaying()
+                    if (spotifyClient.isConnected()) {
+                        syncOverlaySpotifyPlayback()
+                    }
+                } else if (!snapshot.batterySaverEnabled) {
+                    val np = StudyVaultRuntimeBus.nowPlaying.value
+                    if (np.isPlaying && np.durationMillis > 0L) {
+                        StudyVaultRuntimeBus.updateNowPlaying(
+                            np.copy(positionMillis = (np.positionMillis + 1_000L).coerceAtMost(np.durationMillis))
+                        )
+                    }
                 }
                 overlayUiState.update {
                     it.copy(
                         snapshot = snapshot,
                         remainingMillis = remaining,
-                        mediaVolume = mediaController.getVolumeFraction()
+                        mediaVolume = mediaController.getVolumeFraction(),
+                        callModeGraceRemainingSec = graceRemainingSec,
+                        callModeConfirmedActive = callConfirmedActive,
+                        callModeCooldownSec = cooldownSec,
+                        jukeboxCooldownSec = jukeboxCooldownSec
                     )
                 }
                 tick++
-                val tickDelay = if (snapshot.batterySaverEnabled) {
+                val mustTickFast = overlayUiState.value.isMinimizedForCall || cooldownSec > 0 || jukeboxCooldownSec > 0
+                val tickDelay = if (snapshot.batterySaverEnabled && !mustTickFast) {
                     remaining.coerceIn(1_000L, 15_000L)
                 } else {
                     1_000L
@@ -428,14 +582,241 @@ class StudyOverlayLockService : Service() {
         }
     }
 
-    private fun openDialerFromOverlay() {
-        if (!overlayUiState.value.snapshot.allowCallsDuringLock) return
-        switchOverlayWindowMode(minimizedForCall = true)
-        StudyVaultRuntimeBus.isPermittedCallActive.set(true)
-        val dialIntent = Intent(Intent.ACTION_DIAL).apply {
+    private suspend fun syncOverlaySpotifyPlayback() {
+        when (val res = spotifyClient.fetchPlaybackState()) {
+            is SpotifyApiResult.Success -> {
+                res.data?.let { StudyVaultRuntimeBus.updateNowPlaying(it) }
+            }
+            is SpotifyApiResult.Error -> {
+                if (!spotifyClient.isConnected()) {
+                    StudyVaultRuntimeBus.updateSpotifyRuntime(
+                        connected = false,
+                        playlists = emptyList(),
+                        guardMode = spotifyClient.getGuardMode()
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleOverlayTogglePlayPause() {
+        val shouldPlay = !StudyVaultRuntimeBus.nowPlaying.value.isPlaying
+        serviceScope.launch {
+            if (spotifyClient.isConnected()) {
+                val res = spotifyClient.setPlayState(shouldPlay)
+                if (res is SpotifyApiResult.Success) {
+                    StudyVaultRuntimeBus.updateNowPlaying(
+                        StudyVaultRuntimeBus.nowPlaying.value.copy(isPlaying = shouldPlay)
+                    )
+                    delay(320L)
+                    syncOverlaySpotifyPlayback()
+                    return@launch
+                }
+            }
+            mediaController.togglePlayPause()
+            delay(160L)
+            mediaController.refreshNowPlaying()
+        }
+    }
+
+    private fun handleOverlaySkip(next: Boolean) {
+        serviceScope.launch {
+            if (spotifyClient.isConnected()) {
+                val res = if (next) spotifyClient.skipNext() else spotifyClient.skipPrevious()
+                if (res is SpotifyApiResult.Success) {
+                    delay(350L)
+                    syncOverlaySpotifyPlayback()
+                    return@launch
+                }
+            }
+            if (next) mediaController.skipNext() else mediaController.skipPrevious()
+            delay(200L)
+            mediaController.refreshNowPlaying()
+        }
+    }
+
+    private fun handleOverlaySeekTo(positionMs: Long) {
+        val clamped = positionMs.coerceAtLeast(0L)
+        StudyVaultRuntimeBus.updateNowPlaying(
+            StudyVaultRuntimeBus.nowPlaying.value.copy(positionMillis = clamped)
+        )
+        serviceScope.launch {
+            if (spotifyClient.isConnected()) {
+                val res = spotifyClient.seekTo(clamped)
+                if (res is SpotifyApiResult.Success) {
+                    delay(300L)
+                    syncOverlaySpotifyPlayback()
+                    return@launch
+                }
+            }
+            mediaController.seekTo(clamped)
+        }
+    }
+
+    private fun handleOverlayToggleShuffle() {
+        val current = StudyVaultRuntimeBus.nowPlaying.value
+        val nextShuffle = !current.shuffleEnabled
+        serviceScope.launch {
+            if (spotifyClient.isConnected()) {
+                when (val res = spotifyClient.setShuffle(nextShuffle)) {
+                    is SpotifyApiResult.Success -> {
+                        StudyVaultRuntimeBus.updateNowPlaying(current.copy(shuffleEnabled = nextShuffle))
+                        return@launch
+                    }
+                    is SpotifyApiResult.Error -> {
+                        if (!res.noActiveDevice) {
+                            showGuardAlert(res.message)
+                            return@launch
+                        }
+                    }
+                }
+            }
+            mediaController.tryTriggerSystemCustomAction("shuffle")
+            StudyVaultRuntimeBus.updateNowPlaying(current.copy(shuffleEnabled = nextShuffle))
+        }
+    }
+
+    private fun handleOverlayCycleRepeat() {
+        val current = StudyVaultRuntimeBus.nowPlaying.value
+        val nextRepeat: RepeatMode = current.repeatMode.next()
+        serviceScope.launch {
+            if (spotifyClient.isConnected()) {
+                when (val res = spotifyClient.setRepeat(nextRepeat)) {
+                    is SpotifyApiResult.Success -> {
+                        StudyVaultRuntimeBus.updateNowPlaying(current.copy(repeatMode = nextRepeat))
+                        return@launch
+                    }
+                    is SpotifyApiResult.Error -> {
+                        if (!res.noActiveDevice) {
+                            showGuardAlert(res.message)
+                            return@launch
+                        }
+                    }
+                }
+            }
+            mediaController.tryTriggerSystemCustomAction("repeat")
+            StudyVaultRuntimeBus.updateNowPlaying(current.copy(repeatMode = nextRepeat))
+        }
+    }
+
+    private fun handleOverlaySearchSpotify(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) {
+            overlayUiState.update {
+                it.copy(isSpotifySearching = false, spotifySearchResults = SpotifySearchResults())
+            }
+            return
+        }
+        serviceScope.launch {
+            overlayUiState.update { it.copy(isSpotifySearching = true) }
+            when (val res = spotifyClient.searchTracksAndPlaylists(clean)) {
+                is SpotifyApiResult.Success -> {
+                    overlayUiState.update {
+                        it.copy(isSpotifySearching = false, spotifySearchResults = res.data)
+                    }
+                }
+                is SpotifyApiResult.Error -> {
+                    overlayUiState.update { it.copy(isSpotifySearching = false) }
+                    showGuardAlert(res.message)
+                }
+            }
+        }
+    }
+
+    private fun handleOverlayPlaySpotifyUri(uri: String, label: String) {
+        val cooldown = StudyVaultRuntimeBus.getJukeboxCooldownRemainingSeconds()
+        if (cooldown > 0) {
+            showGuardAlert("Focus Jukebox settling (${cooldown}s cooldown).")
+            return
+        }
+        if (!StudyVaultRuntimeBus.consumeLockedJukeboxPick()) {
+            showGuardAlert("Focus Guard: 3/3 session picks used. Shuffle, repeat & skip stay open.")
+            return
+        }
+        overlayUiState.update {
+            it.copy(jukeboxCooldownSec = StudyVaultRuntimeBus.getJukeboxCooldownRemainingSeconds())
+        }
+        serviceScope.launch {
+            when (val res = spotifyClient.playUri(uri)) {
+                is SpotifyApiResult.Success -> {
+                    delay(380L)
+                    syncOverlaySpotifyPlayback()
+                }
+                is SpotifyApiResult.Error -> {
+                    showGuardAlert(res.message)
+                }
+            }
+        }
+    }
+
+    private fun showGuardAlert(message: String) {
+        guardAlertJob?.cancel()
+        overlayUiState.update { it.copy(guardAlertMessage = message) }
+        guardAlertJob = serviceScope.launch {
+            delay(4_500L)
+            overlayUiState.update { current ->
+                if (current.guardAlertMessage == message) {
+                    current.copy(guardAlertMessage = null)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    private fun dialNumberFromOverlay(phoneNumber: String) {
+        val state = overlayUiState.value
+        val snapshot = state.snapshot
+        val sanitized = phoneNumber.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+        if (sanitized.isBlank()) return
+
+        val isEmergency = AntiBypassGuard.isEmergencyNumber(sanitized)
+        if (!snapshot.allowCallsDuringLock && !isEmergency) {
+            showGuardAlert("Calls are disabled for this session. Emergency 911/112 remains open.")
+            return
+        }
+
+        if (snapshot.callAllowPolicy == CallAllowPolicy.WHITELIST_ONLY && !isEmergency) {
+            val isWhitelisted = state.trustedContacts.any { contact ->
+                contact.bypassEnabled && PhoneNumberMatcher.matchesNumber(sanitized, contact.phoneNumber)
+            }
+            if (!isWhitelisted) {
+                showGuardAlert("Whitelist-Only mode: only whitelisted contacts and 911/112 can be dialed.")
+                return
+            }
+        }
+
+        val cooldown = StudyVaultRuntimeBus.getCallModeCooldownRemainingSeconds()
+        if (cooldown > 0 && !isEmergency) {
+            showGuardAlert("Call Mode cooling down (${cooldown}s) after unused exit. 911/112 always open.")
+            return
+        }
+
+        val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$sanitized")).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { startActivity(dialIntent) }
+        val launched = runCatching {
+            StudyVaultRuntimeBus.startPermittedCallGraceWindow()
+            startActivity(dialIntent)
+            true
+        }.getOrElse {
+            StudyVaultRuntimeBus.clearCallModeState()
+            false
+        }
+
+        if (launched) {
+            callConfirmedActive = false
+            noCallStreakSeconds = 0
+            overlayUiState.update {
+                it.copy(
+                    callModeGraceRemainingSec = (AntiBypassGuard.CALL_MODE_GRACE_MILLIS / 1000L).toInt(),
+                    callModeConfirmedActive = false
+                )
+            }
+            switchOverlayWindowMode(minimizedForCall = true)
+        } else {
+            showGuardAlert("No phone dialer app available on this device.")
+        }
     }
 
     private fun endStudySessionFromOverlay(endedEarly: Boolean) {
@@ -637,8 +1018,22 @@ class StudyOverlayLockService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        serviceScope.launch {
+            val snapshot = lockStateStore.getSnapshot()
+            if (AntiBypassGuard.remainingMillisStrict(applicationContext, snapshot) > 0L &&
+                snapshot.overlayLockEnabled &&
+                Settings.canDrawOverlays(applicationContext)
+            ) {
+                start(applicationContext)
+            }
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        guardAlertJob?.cancel()
         overlayView?.let { runCatching { windowManager.removeViewImmediate(it) } }
         overlayView = null
         lifecycleOwner?.onDestroy()

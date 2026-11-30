@@ -2,8 +2,13 @@ package com.example
 
 import android.Manifest
 import android.app.ActivityManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -51,6 +56,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.SoundscapeType
+import com.example.system.AntiBypassGuard
+import com.example.system.SpotifyAuthAndApiClient
 import com.example.system.StudyOverlayLockService
 import com.example.system.StudyVaultRuntimeBus
 import com.example.ui.MainTab
@@ -79,6 +86,8 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
         }
+
+        handleIncomingIntent(intent)
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -126,9 +135,18 @@ class MainActivity : ComponentActivity() {
                             phoneNumber = phoneNumber,
                             onBeforeLaunchDialer = {
                                 // Temporarily release Screen Pinning & minimize overlay into Call Mode
-                                // so the Phone Dialer opens cleanly; onResume() re-seals automatically.
+                                // so the Phone Dialer opens cleanly; watchdog & onResume() re-seal automatically.
                                 releaseScreenPinning()
                                 StudyOverlayLockService.minimizeForCall(this)
+                            },
+                            onLaunchFailed = {
+                                val lock = viewModel.uiState.value.activeLock
+                                if (lock.isLocked && lock.pinScreenEnabled) {
+                                    engageScreenPinning()
+                                }
+                                if (lock.isLocked && lock.overlayLockEnabled) {
+                                    StudyOverlayLockService.restoreFullOverlay(this)
+                                }
                             }
                         )
                     },
@@ -136,19 +154,75 @@ class MainActivity : ComponentActivity() {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             postNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
+                    },
+                    onConnectSpotify = {
+                        val authIntent = viewModel.startSpotifyAuth()
+                        if (authIntent != null) {
+                            val launched = runCatching {
+                                startActivity(authIntent)
+                                true
+                            }.getOrDefault(false)
+                            if (!launched) {
+                                viewModel.showTransientBanner("No browser found to complete Spotify sign-in.")
+                            }
+                        }
+                    },
+                    onCopySpotifyRedirectUri = {
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(
+                            ClipData.newPlainText(
+                                "Monolith Spotify Redirect URI",
+                                SpotifyAuthAndApiClient.REDIRECT_URI
+                            )
+                        )
+                        viewModel.showTransientBanner("Copied ${SpotifyAuthAndApiClient.REDIRECT_URI}")
+                    },
+                    onOpenSpotifyDashboard = {
+                        val intent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse(SpotifyAuthAndApiClient.SPOTIFY_DASHBOARD_URL)
+                        ).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        val opened = runCatching {
+                            startActivity(intent)
+                            true
+                        }.getOrDefault(false)
+                        if (!opened) {
+                            viewModel.showTransientBanner("Open ${SpotifyAuthAndApiClient.SPOTIFY_DASHBOARD_URL} in your browser.")
+                        }
                     }
                 )
             }
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme.equals("monolith", ignoreCase = true) &&
+            data.host.equals("spotify-callback", ignoreCase = true)
+        ) {
+            viewModel.handleSpotifyCallback(data)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        val wasInPermittedCall = StudyVaultRuntimeBus.isPermittedCallActive.getAndSet(false)
+        val wasInPermittedCall = StudyVaultRuntimeBus.isPermittedCallActive.get()
+        StudyVaultRuntimeBus.clearCallModeState()
         viewModel.refreshSystemStatus()
 
         val activeLock = viewModel.uiState.value.activeLock
-        if (activeLock.isStillActive()) {
+        if (AntiBypassGuard.remainingMillisStrict(this, activeLock) > 0L) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode) {
+                viewModel.onMultiWindowBypassAttempt()
+            }
             applyWindowLockFlags(isLocked = true, keepScreenOn = activeLock.keepScreenOn)
             if (activeLock.pinScreenEnabled) {
                 engageScreenPinning()
@@ -163,6 +237,13 @@ class MainActivity : ComponentActivity() {
             if (wasInPermittedCall) {
                 viewModel.showTransientBanner("Call finished — Study Vault re-sealed.")
             }
+        }
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        if (isInMultiWindowMode) {
+            viewModel.onMultiWindowBypassAttempt()
         }
     }
 
@@ -209,7 +290,10 @@ private fun MonolithAppShell(
     viewModel: MonolithViewModel,
     onRequestPinScreen: () -> Unit,
     onDialFromVault: (String) -> Unit,
-    onRequestPostNotifications: () -> Unit
+    onRequestPostNotifications: () -> Unit,
+    onConnectSpotify: () -> Unit,
+    onCopySpotifyRedirectUri: () -> Unit,
+    onOpenSpotifyDashboard: () -> Unit
 ) {
     if (uiState.activeLock.isLocked) {
         LockVaultScreen(
@@ -235,7 +319,13 @@ private fun MonolithAppShell(
             onTogglePlayPause = viewModel::toggleMusicPlayPause,
             onSkipNext = viewModel::skipNextTrack,
             onSkipPrevious = viewModel::skipPreviousTrack,
+            onSeekTo = viewModel::seekMusicTo,
+            onSeekBy = viewModel::seekMusicBy,
+            onToggleShuffle = viewModel::toggleMusicShuffle,
+            onCycleRepeat = viewModel::cycleMusicRepeat,
             onUpdateMediaVolume = viewModel::updateMediaVolume,
+            onSearchSpotify = viewModel::searchSpotify,
+            onPlaySpotifyUri = viewModel::playSpotifyUri,
             onToggleAmbientNoise = viewModel::setAmbientNoiseEnabled,
             onSelectSoundscape = viewModel::selectSoundscape,
             onUpdateSoundscapeGain = viewModel::updateSoundscapeGain,
@@ -301,6 +391,9 @@ private fun MonolithAppShell(
                             uiState = uiState,
                             viewModel = viewModel,
                             onRequestPostNotifications = onRequestPostNotifications,
+                            onConnectSpotify = onConnectSpotify,
+                            onCopySpotifyRedirectUri = onCopySpotifyRedirectUri,
+                            onOpenSpotifyDashboard = onOpenSpotifyDashboard,
                             modifier = Modifier.padding(innerPadding)
                         )
                     }
@@ -342,6 +435,9 @@ private fun MonolithAppShell(
                         uiState = uiState,
                         viewModel = viewModel,
                         onRequestPostNotifications = onRequestPostNotifications,
+                        onConnectSpotify = onConnectSpotify,
+                        onCopySpotifyRedirectUri = onCopySpotifyRedirectUri,
+                        onOpenSpotifyDashboard = onOpenSpotifyDashboard,
                         modifier = Modifier.padding(innerPadding)
                     )
                 }
@@ -364,6 +460,9 @@ private fun UnlockedTabContent(
     uiState: MonolithUiState,
     viewModel: MonolithViewModel,
     onRequestPostNotifications: () -> Unit,
+    onConnectSpotify: () -> Unit,
+    onCopySpotifyRedirectUri: () -> Unit,
+    onOpenSpotifyDashboard: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (uiState.isWhitelistScreenOpen) {
@@ -430,6 +529,16 @@ private fun UnlockedTabContent(
                 onToggleKeepScreenOn = viewModel::setKeepScreenOn,
                 onToggleBatterySaver = viewModel::setBatterySaverEnabled,
                 onUpdateCustomTheme = viewModel::updateCustomTheme,
+                onSaveSpotifyClientId = viewModel::saveSpotifyClientId,
+                onClearSpotifyClientId = viewModel::clearSpotifyClientId,
+                onCopySpotifyRedirectUri = onCopySpotifyRedirectUri,
+                onOpenSpotifyDashboard = onOpenSpotifyDashboard,
+                onConnectSpotify = onConnectSpotify,
+                onDisconnectSpotify = viewModel::disconnectSpotify,
+                onRefreshSpotifyPlaylists = viewModel::refreshSpotifyLibraryAndPlayback,
+                onSetSpotifyGuardMode = viewModel::setSpotifyGuardMode,
+                onTogglePinSpotifyPlaylist = viewModel::togglePinSpotifyPlaylist,
+                onPlaySpotifyPreview = viewModel::playSpotifyUri,
                 onOpenWhitelistManager = viewModel::openWhitelistManager,
                 onAddContact = { name, phone, rel ->
                     viewModel.addTrustedContact(name, phone, rel, bypassEnabled = true)

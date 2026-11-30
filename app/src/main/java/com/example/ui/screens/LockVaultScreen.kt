@@ -101,6 +101,7 @@ import com.example.data.StudyQuoteLibrary
 import com.example.ui.MonolithUiState
 import com.example.ui.components.AmbientEnvironmentBackdrop
 import com.example.ui.components.DeskModeQuoteWhisper
+import com.example.ui.components.FocusMusicPlayerContent
 import com.example.ui.components.FocusQuoteAnchorCard
 import com.example.ui.components.LockedCallSheet
 import com.example.ui.components.UnlockChallengeDialog
@@ -120,7 +121,13 @@ fun LockVaultScreen(
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onUpdateMediaVolume: (Float) -> Unit,
+    onSearchSpotify: (String) -> Unit,
+    onPlaySpotifyUri: (uri: String, label: String) -> Unit,
     onToggleAmbientNoise: (Boolean) -> Unit,
     onSelectSoundscape: (SoundscapeType) -> Unit,
     onUpdateSoundscapeGain: (Float) -> Unit,
@@ -657,7 +664,13 @@ fun LockVaultScreen(
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipNext = onSkipNext,
                     onSkipPrevious = onSkipPrevious,
+                    onSeekTo = onSeekTo,
+                    onSeekBy = onSeekBy,
+                    onToggleShuffle = onToggleShuffle,
+                    onCycleRepeat = onCycleRepeat,
                     onUpdateMediaVolume = onUpdateMediaVolume,
+                    onSearchSpotify = onSearchSpotify,
+                    onPlaySpotifyUri = onPlaySpotifyUri,
                     onToggleAmbientNoise = onToggleAmbientNoise,
                     onSelectSoundscape = onSelectSoundscape,
                     onUpdateSoundscapeGain = onUpdateSoundscapeGain
@@ -778,6 +791,8 @@ fun LockVaultScreen(
     if (showCallsSheet) {
         LockedCallSheet(
             trustedContacts = uiState.trustedContacts,
+            callAllowPolicy = activeLock.callAllowPolicy,
+            callCooldownSeconds = uiState.callModeCooldownSeconds,
             onDialNumber = { number ->
                 showCallsSheet = false
                 onDialNumber(number)
@@ -937,7 +952,13 @@ private fun VaultAudioDeck(
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onUpdateMediaVolume: (Float) -> Unit,
+    onSearchSpotify: (String) -> Unit,
+    onPlaySpotifyUri: (uri: String, label: String) -> Unit,
     onToggleAmbientNoise: (Boolean) -> Unit,
     onSelectSoundscape: (SoundscapeType) -> Unit,
     onUpdateSoundscapeGain: (Float) -> Unit
@@ -983,125 +1004,29 @@ private fun VaultAudioDeck(
             }
 
             if (allowMusicControls && audioTabIndex == 0) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = uiState.nowPlaying.title.ifBlank { "External Music Controls" },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = uiState.nowPlaying.artist.ifBlank { "Controls Spotify, YouTube Music & system audio" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (uiState.nowPlaying.sourceApp.isNotBlank()) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer
-                        ) {
-                            Text(
-                                text = uiState.nowPlaying.sourceApp.uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onSkipPrevious,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .testTag("music_prev_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.SkipPrevious,
-                            contentDescription = "Previous song",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onTogglePlayPause,
-                        modifier = Modifier
-                            .size(62.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .testTag("music_play_pause_button")
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.nowPlaying.isPlaying) {
-                                Icons.Default.Pause
-                            } else {
-                                Icons.Default.PlayArrow
-                            },
-                            contentDescription = if (uiState.nowPlaying.isPlaying) "Pause song" else "Play song",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onSkipNext,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .testTag("music_next_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.SkipNext,
-                            contentDescription = "Next song",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = "Music volume",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Slider(
-                        value = uiState.mediaVolumeFraction,
-                        onValueChange = onUpdateMediaVolume,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                            inactiveTrackColor = MaterialTheme.colorScheme.outline
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("music_volume_slider")
-                    )
-                }
+                FocusMusicPlayerContent(
+                    nowPlaying = uiState.nowPlaying,
+                    mediaVolume = uiState.mediaVolumeFraction,
+                    spotifyConnected = uiState.spotifyState.isConnected,
+                    spotifyPlaylists = uiState.spotifyState.playlists,
+                    spotifyGuardMode = uiState.spotifyState.guardMode,
+                    spotifySearchResults = uiState.spotifyState.searchResults,
+                    isSpotifySearching = uiState.spotifyState.isSearching,
+                    jukeboxPicksRemaining = uiState.jukeboxPicksRemaining,
+                    jukeboxCooldownSec = uiState.jukeboxCooldownSeconds,
+                    isLockedMode = true,
+                    allowInlineSearchInput = true,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onSkipPrevious = onSkipPrevious,
+                    onSkipNext = onSkipNext,
+                    onSeekTo = onSeekTo,
+                    onSeekBy = onSeekBy,
+                    onToggleShuffle = onToggleShuffle,
+                    onCycleRepeat = onCycleRepeat,
+                    onUpdateVolume = onUpdateMediaVolume,
+                    onSearchSpotify = onSearchSpotify,
+                    onPlaySpotifyUri = onPlaySpotifyUri
+                )
             } else {
                 // Background Ambient Noise Player (White Noise / Rain / Forest — toggleable)
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

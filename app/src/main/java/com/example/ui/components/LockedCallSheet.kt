@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.CallAllowPolicy
 import com.example.data.TrustedContactEntity
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
@@ -56,11 +57,14 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 @Composable
 fun LockedCallSheet(
     trustedContacts: List<TrustedContactEntity>,
+    callAllowPolicy: CallAllowPolicy = CallAllowPolicy.ALL_CALLS,
+    callCooldownSeconds: Int = 0,
     onDialNumber: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var dialedNumber by remember { mutableStateOf("") }
+    val whitelistOnly = callAllowPolicy == CallAllowPolicy.WHITELIST_ONLY
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -88,7 +92,7 @@ fun LockedCallSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Phone calls remain open • Vault re-seals when you return",
+                        text = "15s window to place a call • Vault auto-reseals if you exit dialer",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -100,6 +104,22 @@ fun LockedCallSheet(
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Close calls sheet"
+                    )
+                }
+            }
+
+            if (callCooldownSeconds > 0) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Call Mode cooling down (${callCooldownSeconds}s) after unused exit. Emergency 911/112 remains open.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -139,7 +159,8 @@ fun LockedCallSheet(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(activeWhitelisted, key = { it.id }) { contact ->
                             Surface(
-                                onClick = { onDialNumber(contact.phoneNumber) },
+                                onClick = { if (callCooldownSeconds == 0) onDialNumber(contact.phoneNumber) },
+                                enabled = callCooldownSeconds == 0,
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -184,122 +205,146 @@ fun LockedCallSheet(
                 }
             }
 
-            // In-Vault Clean Numeric Dialpad
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.background,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            // In-Vault Clean Numeric Dialpad (Restricted in WHITELIST_ONLY mode)
+            if (whitelistOnly) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Text(
+                        text = if (activeWhitelisted.isEmpty()) {
+                            "Whitelist-Only policy active: no whitelisted contacts enabled. Only emergency 911/112 is allowed."
+                        } else {
+                            "Whitelist-Only policy active: free dialing is disabled during study lock. Tap a whitelisted contact above or use 911/112."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.background,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = dialedNumber.ifEmpty { "Enter number..." },
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (dialedNumber.isEmpty()) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (dialedNumber.isNotEmpty()) {
-                            IconButton(
-                                onClick = { dialedNumber = dialedNumber.dropLast(1) },
-                                modifier = Modifier.testTag("dialpad_backspace_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Backspace,
-                                    contentDescription = "Delete digit",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = dialedNumber.ifEmpty { "Enter number..." },
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (dialedNumber.isEmpty()) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (dialedNumber.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { dialedNumber = dialedNumber.dropLast(1) },
+                                    modifier = Modifier.testTag("dialpad_backspace_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Backspace,
+                                        contentDescription = "Delete digit",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    val dialRows = listOf(
-                        listOf("1", "2", "3"),
-                        listOf("4", "5", "6"),
-                        listOf("7", "8", "9"),
-                        listOf("*", "0", "#")
-                    )
+                        val dialRows = listOf(
+                            listOf("1", "2", "3"),
+                            listOf("4", "5", "6"),
+                            listOf("7", "8", "9"),
+                            listOf("*", "0", "#")
+                        )
 
-                    dialRows.forEach { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            row.forEach { digit ->
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(52.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            if (dialedNumber.length < 18) {
-                                                dialedNumber += digit
+                        dialRows.forEach { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                row.forEach { digit ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(52.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable(enabled = callCooldownSeconds == 0) {
+                                                if (dialedNumber.length < 18) {
+                                                    dialedNumber += digit
+                                                }
                                             }
+                                            .testTag("dialpad_key_$digit")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = digit,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 20.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
                                         }
-                                        .testTag("dialpad_key_$digit")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = digit,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
                                     }
                                 }
                             }
                         }
-                    }
 
-                    Button(
-                        onClick = {
-                            if (dialedNumber.isNotBlank()) {
-                                onDialNumber(dialedNumber)
-                            }
-                        },
-                        enabled = dialedNumber.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("place_dialed_call_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Call,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Open Dialer to Call",
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                        Button(
+                            onClick = {
+                                if (dialedNumber.isNotBlank()) {
+                                    onDialNumber(dialedNumber)
+                                }
+                            },
+                            enabled = callCooldownSeconds == 0 && dialedNumber.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("place_dialed_call_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Call,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (callCooldownSeconds > 0) {
+                                    "Cooldown (${callCooldownSeconds}s)"
+                                } else {
+                                    "Open Dialer to Call"
+                                },
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
                     }
                 }
             }

@@ -92,12 +92,23 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.filled.Emergency
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Warning
 import com.example.R
 import com.example.data.ActiveLockSnapshot
+import com.example.data.CallAllowPolicy
 import com.example.data.NowPlayingInfo
 import com.example.data.SoundscapeType
+import com.example.data.SpotifyDistractionGuardMode
+import com.example.data.SpotifyPlaylistItem
+import com.example.data.SpotifySearchResults
 import com.example.data.StrictnessMode
 import com.example.data.StudyQuoteLibrary
+import com.example.data.TrustedContactEntity
+import com.example.system.StudyVaultRuntimeBus
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -113,7 +124,19 @@ data class OverlayUiState(
     val ambientNoiseEnabled: Boolean = false,
     val activeSoundscape: SoundscapeType = SoundscapeType.RAIN,
     val ambientVolume: Float = 0.55f,
-    val isMinimizedForCall: Boolean = false
+    val isMinimizedForCall: Boolean = false,
+    val trustedContacts: List<TrustedContactEntity> = emptyList(),
+    val callModeGraceRemainingSec: Int = 0,
+    val callModeConfirmedActive: Boolean = false,
+    val callModeCooldownSec: Int = 0,
+    val guardAlertMessage: String? = null,
+    val spotifyConnected: Boolean = false,
+    val spotifyPlaylists: List<SpotifyPlaylistItem> = emptyList(),
+    val spotifyGuardMode: SpotifyDistractionGuardMode = SpotifyDistractionGuardMode.GUIDED_SEARCH,
+    val spotifySearchResults: SpotifySearchResults = SpotifySearchResults(),
+    val isSpotifySearching: Boolean = false,
+    val jukeboxPicksRemaining: Int = StudyVaultRuntimeBus.MAX_LOCKED_JUKEBOX_PICKS,
+    val jukeboxCooldownSec: Int = 0
 )
 
 @Composable
@@ -122,24 +145,33 @@ fun OverlayLockScreenContent(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onChangeVolume: (Float) -> Unit,
+    onSearchSpotify: (String) -> Unit,
+    onPlaySpotifyUri: (uri: String, label: String) -> Unit,
     onToggleAmbientNoise: (Boolean) -> Unit,
     onSelectSoundscape: (SoundscapeType) -> Unit,
     onChangeAmbientVolume: (Float) -> Unit,
-    onOpenPhoneDialer: () -> Unit,
+    onDialNumber: (String) -> Unit,
     onRestoreFullOverlay: () -> Unit,
     onRefreshQuote: () -> Unit,
     onVerifyPartnerPin: (String) -> Boolean,
     onConfirmEmergencyEndStudy: () -> Unit
 ) {
-    if (state.isMinimizedForCall && state.snapshot.allowCallsDuringLock) {
+    if (state.isMinimizedForCall) {
         CompactCallModeBanner(
             remainingMillis = state.remainingMillis,
+            callConfirmedActive = state.callModeConfirmedActive,
+            graceRemainingSec = state.callModeGraceRemainingSec,
             onRestoreFullOverlay = onRestoreFullOverlay
         )
         return
     }
 
+    var showCallDrawer by remember { mutableStateOf(false) }
     var showEmergencyDrawer by remember { mutableStateOf(false) }
     val isUnbypassable = state.snapshot.noEmergencyEnd ||
         state.snapshot.strictnessMode == StrictnessMode.IRONCLAD
@@ -313,6 +345,40 @@ fun OverlayLockScreenContent(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
+                    }
+                }
+            }
+
+            // Anti-Bypass Guard Alert Banner (e.g., auto-reseal after Call Mode exit)
+            AnimatedVisibility(
+                visible = state.guardAlertMessage != null,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("overlay_guard_alert_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = state.guardAlertMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             }
@@ -561,7 +627,7 @@ fun OverlayLockScreenContent(
                 }
             }
 
-            // Media Controller Card (Shown only if user allowed music controls)
+            // Upgraded Distraction-Free Music Player & Spotify Focus Jukebox Card
             if (state.snapshot.allowMusicDuringLock) {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
@@ -569,147 +635,86 @@ fun OverlayLockScreenContent(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MusicNote,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = state.nowPlaying.title.ifBlank { "Music Controls" },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = state.nowPlaying.artist.ifBlank { "Control Spotify, YouTube Music & audio" },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = onSkipPrevious,
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .testTag("overlay_media_prev")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SkipPrevious,
-                                    contentDescription = "Previous track",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
-
-                            IconButton(
-                                onClick = onTogglePlayPause,
-                                modifier = Modifier
-                                    .size(62.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary)
-                                    .testTag("overlay_media_play_pause")
-                            ) {
-                                Icon(
-                                    imageVector = if (state.nowPlaying.isPlaying) {
-                                        Icons.Default.Pause
-                                    } else {
-                                        Icons.Default.PlayArrow
-                                    },
-                                    contentDescription = if (state.nowPlaying.isPlaying) "Pause" else "Play",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                            }
-
-                            IconButton(
-                                onClick = onSkipNext,
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .testTag("overlay_media_next")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SkipNext,
-                                    contentDescription = "Next track",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = "Media volume",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Slider(
-                                value = state.mediaVolume,
-                                onValueChange = onChangeVolume,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = MaterialTheme.colorScheme.primary,
-                                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                                    inactiveTrackColor = MaterialTheme.colorScheme.outline
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
+                    FocusMusicPlayerContent(
+                        nowPlaying = state.nowPlaying,
+                        mediaVolume = state.mediaVolume,
+                        spotifyConnected = state.spotifyConnected,
+                        spotifyPlaylists = state.spotifyPlaylists,
+                        spotifyGuardMode = state.spotifyGuardMode,
+                        spotifySearchResults = state.spotifySearchResults,
+                        isSpotifySearching = state.isSpotifySearching,
+                        jukeboxPicksRemaining = state.jukeboxPicksRemaining,
+                        jukeboxCooldownSec = state.jukeboxCooldownSec,
+                        isLockedMode = true,
+                        allowInlineSearchInput = true,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipPrevious = onSkipPrevious,
+                        onSkipNext = onSkipNext,
+                        onSeekTo = onSeekTo,
+                        onSeekBy = onSeekBy,
+                        onToggleShuffle = onToggleShuffle,
+                        onCycleRepeat = onCycleRepeat,
+                        onUpdateVolume = onChangeVolume,
+                        onSearchSpotify = onSearchSpotify,
+                        onPlaySpotifyUri = onPlaySpotifyUri,
+                        modifier = Modifier.padding(16.dp)
+                    )
                 }
             }
 
-            // Calls Access Button (Shown ONLY if user allowed calls during lock)
+            // Calls Access Drawer (Shown ONLY if user allowed calls during lock)
             if (state.snapshot.allowCallsDuringLock) {
-                Button(
-                    onClick = onOpenPhoneDialer,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.secondary
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
-                    shape = RoundedCornerShape(16.dp),
-                    contentPadding = PaddingValues(vertical = 15.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("overlay_calls_button")
+                AnimatedVisibility(
+                    visible = !showCallDrawer,
+                    enter = fadeIn(),
+                    exit = fadeOut()
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Call,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Phone Calls & Dialer",
-                        style = MaterialTheme.typography.labelLarge
+                    Button(
+                        onClick = { showCallDrawer = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.secondary
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(16.dp),
+                        contentPadding = PaddingValues(vertical = 15.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("overlay_calls_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Call,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (state.callModeCooldownSec > 0) {
+                                "Phone Calls (Cooldown ${state.callModeCooldownSec}s • SOS Open)"
+                            } else if (state.snapshot.callAllowPolicy == CallAllowPolicy.WHITELIST_ONLY) {
+                                "Whitelisted Calls & Emergency SOS"
+                            } else {
+                                "Phone Calls & Emergency Dialer"
+                            },
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = showCallDrawer,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    OverlayQuickCallCard(
+                        callAllowPolicy = state.snapshot.callAllowPolicy,
+                        trustedContacts = state.trustedContacts,
+                        cooldownSec = state.callModeCooldownSec,
+                        onDialNumber = { number ->
+                            showCallDrawer = false
+                            onDialNumber(number)
+                        },
+                        onClose = { showCallDrawer = false }
                     )
                 }
             }
@@ -809,13 +814,18 @@ fun OverlayLockScreenContent(
 @Composable
 private fun CompactCallModeBanner(
     remainingMillis: Long,
+    callConfirmedActive: Boolean,
+    graceRemainingSec: Int,
     onRestoreFullOverlay: () -> Unit
 ) {
     Surface(
         onClick = onRestoreFullOverlay,
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+        border = BorderStroke(
+            1.5.dp,
+            if (callConfirmedActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+        ),
         shadowElevation = 8.dp,
         modifier = Modifier
             .padding(top = 42.dp, start = 16.dp, end = 16.dp)
@@ -829,20 +839,264 @@ private fun CompactCallModeBanner(
             Icon(
                 imageVector = Icons.Default.Lock,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = if (callConfirmedActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(18.dp)
             )
             Column {
                 Text(
-                    text = "CALL MODE • ${formatOverlayClock(remainingMillis)} LEFT",
+                    text = if (callConfirmedActive) {
+                        "ACTIVE CALL • ${formatOverlayClock(remainingMillis)} LEFT"
+                    } else {
+                        "CALL WINDOW (${graceRemainingSec}s) • ${formatOverlayClock(remainingMillis)}"
+                    },
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    color = if (callConfirmedActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "Tap here to re-seal full study lock",
+                    text = if (callConfirmedActive) {
+                        "Auto-reseals on hangup • Tap to lock now"
+                    } else {
+                        "Place call within ${graceRemainingSec}s or Vault auto-reseals"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlayQuickCallCard(
+    callAllowPolicy: CallAllowPolicy,
+    trustedContacts: List<TrustedContactEntity>,
+    cooldownSec: Int,
+    onDialNumber: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    var dialedNumber by remember { mutableStateOf("") }
+    val activeWhitelisted = remember(trustedContacts) {
+        trustedContacts.filter { it.bypassEnabled }
+    }
+    val whitelistOnly = callAllowPolicy == CallAllowPolicy.WHITELIST_ONLY
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("overlay_quick_call_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (whitelistOnly) "Whitelisted & SOS Calls" else "Guarded Phone Dialer",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    Text(
+                        text = "15s window to start call • Auto-reseals if you exit dialer",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("overlay_close_call_drawer_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close call drawer",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            if (cooldownSec > 0) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Call Mode cooling down (${cooldownSec}s) after unused exit. Emergency 911/112 remains open.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            // Emergency SOS Row (Always enabled, never blocked by cooldown or policy)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                listOf("SOS 911" to "911", "Intl 112" to "112").forEach { (label, num) ->
+                    Surface(
+                        onClick = { onDialNumber(num) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("overlay_sos_${num}_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Emergency,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (activeWhitelisted.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "WHITELISTED CONTACTS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(activeWhitelisted, key = { it.id }) { contact ->
+                            Surface(
+                                onClick = { if (cooldownSec == 0) onDialNumber(contact.phoneNumber) },
+                                enabled = cooldownSec == 0,
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier.testTag("overlay_vip_call_${contact.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = contact.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = contact.relationship,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (whitelistOnly) {
+                Text(
+                    text = "No active whitelisted contacts configured. Only emergency 911/112 is allowed during Whitelist-Only mode.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (!whitelistOnly) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.background,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp, horizontal = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = dialedNumber.ifEmpty { "Enter number to dial..." },
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (dialedNumber.isEmpty()) 15.sp else 20.sp,
+                            color = if (dialedNumber.isEmpty()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                OverlayNumericKeypad(
+                    enabled = cooldownSec == 0,
+                    leftKeyLabel = "+",
+                    onDigit = { d -> if (dialedNumber.length < 18) dialedNumber += d },
+                    onLeftKey = { if (dialedNumber.isEmpty()) dialedNumber = "+" },
+                    onBackspace = { if (dialedNumber.isNotEmpty()) dialedNumber = dialedNumber.dropLast(1) }
+                )
+
+                Button(
+                    onClick = {
+                        if (dialedNumber.isNotBlank()) {
+                            onDialNumber(dialedNumber)
+                        }
+                    },
+                    enabled = cooldownSec == 0 && dialedNumber.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("overlay_place_dialed_call_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Call,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (cooldownSec > 0) "Cooldown (${cooldownSec}s)" else "Dial Number",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
             }
         }
     }
@@ -860,7 +1114,9 @@ private fun EmergencyEndStudyInlineCard(
     var stage by remember { mutableIntStateOf(0) } // 0, 1, 2 = math; 3 = 5s hold
     var equation by remember { mutableStateOf(generateMathEquation(0)) }
     var answerInput by remember { mutableStateOf("") }
-    var cooldownSeconds by remember { mutableIntStateOf(0) }
+    var cooldownSeconds by remember {
+        mutableIntStateOf(StudyVaultRuntimeBus.getFrictionCooldownRemainingSeconds())
+    }
     var feedback by remember { mutableStateOf<String?>(null) }
 
     var isHolding by remember { mutableStateOf(false) }
@@ -872,7 +1128,7 @@ private fun EmergencyEndStudyInlineCard(
     LaunchedEffect(cooldownSeconds) {
         if (cooldownSeconds > 0) {
             delay(1000L)
-            cooldownSeconds -= 1
+            cooldownSeconds = StudyVaultRuntimeBus.getFrictionCooldownRemainingSeconds()
         }
     }
 
@@ -1155,11 +1411,12 @@ private fun EmergencyEndStudyInlineCard(
                                     equation = generateMathEquation(nextStage)
                                 }
                             } else {
-                                cooldownSeconds = 8
+                                val penalty = StudyVaultRuntimeBus.recordFrictionWrongAnswer()
+                                cooldownSeconds = penalty
                                 stage = 0
                                 answerInput = ""
                                 equation = generateMathEquation(0)
-                                feedback = "Wrong answer — streak reset to 1/3 (8s cooldown)."
+                                feedback = "Wrong answer — streak reset to 1/3 (${penalty}s persistent cooldown)."
                             }
                         },
                         enabled = cooldownSeconds == 0 && answerInput.isNotBlank() && answerInput != "-",

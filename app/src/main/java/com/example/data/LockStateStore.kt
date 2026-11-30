@@ -62,6 +62,8 @@ class LockStateStore(private val context: Context) {
         val CUSTOM_THEME_SECONDARY = intPreferencesKey("custom_theme_secondary")
         val CUSTOM_THEME_CANVAS = intPreferencesKey("custom_theme_canvas")
         val BATTERY_SAVER_ENABLED = booleanPreferencesKey("battery_saver_enabled")
+        val MONOTONIC_END_REALTIME = longPreferencesKey("monotonic_end_realtime")
+        val LOCK_BOOT_COUNT = intPreferencesKey("lock_boot_count")
     }
 
     val snapshotFlow: Flow<ActiveLockSnapshot> = context.monolithDataStore.data.map { prefs ->
@@ -130,7 +132,9 @@ class LockStateStore(private val context: Context) {
                 secondaryColorArgb = prefs[Keys.CUSTOM_THEME_SECONDARY] ?: 0xFF38C69A.toInt(),
                 canvasColorArgb = prefs[Keys.CUSTOM_THEME_CANVAS] ?: 0xFF0B0E11.toInt()
             ),
-            batterySaverEnabled = prefs[Keys.BATTERY_SAVER_ENABLED] ?: false
+            batterySaverEnabled = prefs[Keys.BATTERY_SAVER_ENABLED] ?: false,
+            monotonicEndRealtimeMillis = prefs[Keys.MONOTONIC_END_REALTIME] ?: 0L,
+            lockBootCount = prefs[Keys.LOCK_BOOT_COUNT] ?: -1
         )
     }
 
@@ -150,12 +154,16 @@ class LockStateStore(private val context: Context) {
         selectedSoundscape: SoundscapeType,
         ambientNoiseVolume: Float,
         previousInterruptionFilter: Int,
-        focusQuote: StudyQuote
+        focusQuote: StudyQuote,
+        monotonicEndRealtimeMillis: Long,
+        lockBootCount: Int
     ) {
         context.monolithDataStore.edit { prefs ->
             prefs[Keys.IS_LOCKED] = true
             prefs[Keys.START_EPOCH] = startEpochMillis
             prefs[Keys.END_EPOCH] = endEpochMillis
+            prefs[Keys.MONOTONIC_END_REALTIME] = monotonicEndRealtimeMillis
+            prefs[Keys.LOCK_BOOT_COUNT] = lockBootCount
             prefs[Keys.PLANNED_MINUTES] = plannedMinutes
             prefs[Keys.BREAK_MINUTES] = breakMinutes
             prefs[Keys.INTENTION] = intention
@@ -177,11 +185,27 @@ class LockStateStore(private val context: Context) {
         }
     }
 
+    suspend fun resyncLockDeadlines(
+        endEpochMillis: Long,
+        monotonicEndRealtimeMillis: Long,
+        lockBootCount: Int
+    ) {
+        context.monolithDataStore.edit { prefs ->
+            if (prefs[Keys.IS_LOCKED] == true) {
+                prefs[Keys.END_EPOCH] = endEpochMillis
+                prefs[Keys.MONOTONIC_END_REALTIME] = monotonicEndRealtimeMillis
+                prefs[Keys.LOCK_BOOT_COUNT] = lockBootCount
+            }
+        }
+    }
+
     suspend fun clearActiveLock() {
         context.monolithDataStore.edit { prefs ->
             prefs[Keys.IS_LOCKED] = false
             prefs[Keys.START_EPOCH] = 0L
             prefs[Keys.END_EPOCH] = 0L
+            prefs[Keys.MONOTONIC_END_REALTIME] = 0L
+            prefs[Keys.LOCK_BOOT_COUNT] = -1
             prefs[Keys.PARTNER_PIN_HASH] = ""
             prefs[Keys.LEAVE_ATTEMPTS] = 0
             prefs[Keys.PREVIOUS_DND_FILTER] = -1

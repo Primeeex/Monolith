@@ -65,11 +65,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.CallAllowPolicy
 import com.example.data.CustomThemeConfig
+import com.example.data.SpotifyDistractionGuardMode
 import com.example.ui.MonolithUiState
 import com.example.ui.components.CustomThemePickerCard
+import com.example.ui.components.SpotifyConnectSettingsCard
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -81,6 +84,16 @@ fun CallsAndShieldScreen(
     onToggleKeepScreenOn: (Boolean) -> Unit,
     onToggleBatterySaver: (Boolean) -> Unit,
     onUpdateCustomTheme: (CustomThemeConfig) -> Unit,
+    onSaveSpotifyClientId: (String) -> Unit,
+    onClearSpotifyClientId: () -> Unit,
+    onCopySpotifyRedirectUri: () -> Unit,
+    onOpenSpotifyDashboard: () -> Unit,
+    onConnectSpotify: () -> Unit,
+    onDisconnectSpotify: () -> Unit,
+    onRefreshSpotifyPlaylists: () -> Unit,
+    onSetSpotifyGuardMode: (SpotifyDistractionGuardMode) -> Unit,
+    onTogglePinSpotifyPlaylist: (String) -> Unit,
+    onPlaySpotifyPreview: (uri: String, label: String) -> Unit,
     onOpenWhitelistManager: () -> Unit,
     onAddContact: (name: String, phone: String, relationship: String) -> Unit,
     onDeleteContact: (Long) -> Unit,
@@ -435,6 +448,21 @@ fun CallsAndShieldScreen(
                 onUpdateCustomTheme = onUpdateCustomTheme
             )
 
+            // Section 2.75: Distraction-Free Spotify Account Bridge
+            SpotifyConnectSettingsCard(
+                spotifyState = uiState.spotifyState,
+                onSaveClientId = onSaveSpotifyClientId,
+                onClearClientId = onClearSpotifyClientId,
+                onCopyRedirectUri = onCopySpotifyRedirectUri,
+                onOpenSpotifyDashboard = onOpenSpotifyDashboard,
+                onConnectSpotify = onConnectSpotify,
+                onDisconnectSpotify = onDisconnectSpotify,
+                onRefreshPlaylists = onRefreshSpotifyPlaylists,
+                onSetGuardMode = onSetSpotifyGuardMode,
+                onTogglePinPlaylist = onTogglePinSpotifyPlaylist,
+                onPlayPlaylistPreview = onPlaySpotifyPreview
+            )
+
             // Section 3: Incoming Calls Policy
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -711,6 +739,21 @@ fun CallsAndShieldScreen(
                         }
                     }
                 }
+            }
+
+            // Subtle App Version Footer
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = "Monolith v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier.testTag("app_version_footer")
+                )
             }
         }
     }

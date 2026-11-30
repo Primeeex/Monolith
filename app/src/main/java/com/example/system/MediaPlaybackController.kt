@@ -39,6 +39,7 @@ class MediaPlaybackController(private val context: Context) {
     }
 
     fun refreshNowPlaying(): NowPlayingInfo {
+        val previous = StudyVaultRuntimeBus.nowPlaying.value
         val activeController = getPrimaryMediaController()
         if (activeController != null) {
             val metadata = activeController.metadata
@@ -46,19 +47,34 @@ class MediaPlaybackController(private val context: Context) {
             val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
             val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
                 ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST).orEmpty()
+            val album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
+            val durationMs = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
             val isPlaying = playbackState?.state == PlaybackState.STATE_PLAYING ||
                 playbackState?.state == PlaybackState.STATE_BUFFERING
             val sourceLabel = resolveAppLabel(activeController.packageName)
+            val interpolatedPosition = computeCurrentPosition(playbackState, durationMs)
 
             val info = NowPlayingInfo(
                 title = title.ifBlank { "Active Audio Session" },
                 artist = artist.ifBlank { sourceLabel },
+                album = album,
                 sourceApp = sourceLabel,
                 isPlaying = isPlaying,
-                hasActiveSession = true
+                hasActiveSession = true,
+                positionMillis = interpolatedPosition,
+                durationMillis = durationMs,
+                shuffleEnabled = previous.shuffleEnabled,
+                repeatMode = previous.repeatMode,
+                isSpotifyConnected = previous.isSpotifyConnected,
+                deviceName = previous.deviceName
             )
             StudyVaultRuntimeBus.updateNowPlaying(info)
             return info
+        }
+
+        // Preserve rich Spotify Web API state when Spotify is connected on another/cloud device
+        if (previous.isSpotifyConnected && previous.hasActiveSession) {
+            return previous
         }
 
         val fallbackPlaying = audioManager.isMusicActive
@@ -67,7 +83,11 @@ class MediaPlaybackController(private val context: Context) {
             artist = if (fallbackPlaying) "Tap to pause or skip tracks" else "Play, pause, or skip your music app",
             sourceApp = "System Media",
             isPlaying = fallbackPlaying,
-            hasActiveSession = false
+            hasActiveSession = false,
+            shuffleEnabled = previous.shuffleEnabled,
+            repeatMode = previous.repeatMode,
+            isSpotifyConnected = previous.isSpotifyConnected,
+            deviceName = previous.deviceName
         )
         StudyVaultRuntimeBus.updateNowPlaying(fallback)
         return fallback
@@ -106,6 +126,56 @@ class MediaPlaybackController(private val context: Context) {
             dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
         }
         refreshNowPlaying()
+    }
+
+    fun seekTo(positionMillis: Long): Boolean {
+        val controller = getPrimaryMediaController() ?: return false
+        val clamped = positionMillis.coerceAtLeast(0L)
+        return runCatching {
+            controller.transportControls.seekTo(clamped)
+            StudyVaultRuntimeBus.updateNowPlaying(
+                StudyVaultRuntimeBus.nowPlaying.value.copy(positionMillis = clamped)
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    fun seekBy(deltaMillis: Long): Boolean {
+        val current = refreshNowPlaying()
+        val duration = current.durationMillis
+        val target = if (duration > 0L) {
+            (current.positionMillis + deltaMillis).coerceIn(0L, duration)
+        } else {
+            (current.positionMillis + deltaMillis).coerceAtLeast(0L)
+        }
+        return seekTo(target)
+    }
+
+    /**
+     * Attempts to invoke a shuffle or repeat custom action exposed by the active system MediaController
+     * (many players like Spotify/Poweramp/YouTube Music expose custom transport actions).
+     */
+    fun tryTriggerSystemCustomAction(keyword: String): Boolean {
+        val controller = getPrimaryMediaController() ?: return false
+        val actions = controller.playbackState?.customActions.orEmpty()
+        val match = actions.firstOrNull { action ->
+            action.action.contains(keyword, ignoreCase = true) ||
+                action.name.toString().contains(keyword, ignoreCase = true)
+        } ?: return false
+        return runCatching {
+            controller.transportControls.sendCustomAction(match, match.extras)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun computeCurrentPosition(playbackState: PlaybackState?, durationMs: Long): Long {
+        if (playbackState == null) return 0L
+        var pos = playbackState.position.coerceAtLeast(0L)
+        if (playbackState.state == PlaybackState.STATE_PLAYING && playbackState.lastPositionUpdateTime > 0L) {
+            val elapsed = (SystemClock.elapsedRealtime() - playbackState.lastPositionUpdateTime).coerceAtLeast(0L)
+            pos += (elapsed * playbackState.playbackSpeed).toLong()
+        }
+        return if (durationMs > 0L) pos.coerceIn(0L, durationMs) else pos
     }
 
     private fun getPrimaryMediaController(): MediaController? {

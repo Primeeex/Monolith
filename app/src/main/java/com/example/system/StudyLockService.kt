@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
@@ -127,7 +128,7 @@ class StudyLockService : Service() {
                     soundEngine.stop()
                 }
 
-                val remaining = snapshot.remainingMillis()
+                val remaining = AntiBypassGuard.remainingMillisStrict(applicationContext, snapshot)
                 if (remaining <= 0L) {
                     // Restore DND once the lock deadline naturally expires even if Activity is backgrounded
                     shieldController.restoreDnd(snapshot.previousInterruptionFilter)
@@ -140,6 +141,33 @@ class StudyLockService : Service() {
                     break
                 }
 
+                // Self-heal overlay lock if the system or user killed it while locked
+                if (snapshot.overlayLockEnabled &&
+                    Settings.canDrawOverlays(applicationContext) &&
+                    !StudyVaultRuntimeBus.isOverlayActive.value
+                ) {
+                    StudyOverlayLockService.start(applicationContext)
+                }
+
+                // Enforce Call Mode grace window even when overlay is not mounted
+                if (StudyVaultRuntimeBus.isPermittedCallActive.get() &&
+                    StudyVaultRuntimeBus.hasCallModeGraceExpired() &&
+                    !AntiBypassGuard.isRealPhoneCallActive(applicationContext)
+                ) {
+                    StudyVaultRuntimeBus.clearCallModeState()
+                    StudyVaultRuntimeBus.applyCallModeAbuseCooldown()
+                    lockStateStore.incrementLeaveAttempts()
+                    if (snapshot.overlayLockEnabled && Settings.canDrawOverlays(applicationContext)) {
+                        if (StudyVaultRuntimeBus.isOverlayActive.value) {
+                            StudyOverlayLockService.restoreFullOverlay(applicationContext)
+                        } else {
+                            StudyOverlayLockService.start(applicationContext)
+                        }
+                    } else {
+                        postReturnToStudyAlert()
+                    }
+                }
+
                 nm.notify(
                     NOTIFICATION_ID_LOCK,
                     buildStatusNotification(
@@ -150,10 +178,15 @@ class StudyLockService : Service() {
                         batterySaver = snapshot.batterySaverEnabled
                     )
                 )
-                val updateIntervalMillis = if (snapshot.batterySaverEnabled) {
+                val baseInterval = if (snapshot.batterySaverEnabled) {
                     remaining.coerceIn(1_000L, BATTERY_SAVER_UPDATE_INTERVAL_MS)
                 } else {
                     remaining.coerceIn(1_000L, STANDARD_UPDATE_INTERVAL_MS)
+                }
+                val updateIntervalMillis = if (StudyVaultRuntimeBus.isPermittedCallActive.get()) {
+                    baseInterval.coerceAtMost(2_000L)
+                } else {
+                    baseInterval
                 }
                 delay(updateIntervalMillis)
             }
@@ -284,6 +317,23 @@ class StudyLockService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        serviceScope.launch {
+            val snapshot = lockStateStore.getSnapshot()
+            if (AntiBypassGuard.remainingMillisStrict(applicationContext, snapshot) > 0L) {
+                start(
+                    context = applicationContext,
+                    endEpochMillis = snapshot.endEpochMillis,
+                    intention = snapshot.intention
+                )
+                if (snapshot.overlayLockEnabled && Settings.canDrawOverlays(applicationContext)) {
+                    StudyOverlayLockService.start(applicationContext)
+                }
+            }
+        }
+    }
 
     override fun onDestroy() {
         super.onDestroy()

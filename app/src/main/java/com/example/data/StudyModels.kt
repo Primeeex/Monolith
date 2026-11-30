@@ -116,9 +116,16 @@ data class CaughtNotificationItem(
 data class NowPlayingInfo(
     val title: String = "",
     val artist: String = "",
+    val album: String = "",
     val sourceApp: String = "",
     val isPlaying: Boolean = false,
-    val hasActiveSession: Boolean = false
+    val hasActiveSession: Boolean = false,
+    val positionMillis: Long = 0L,
+    val durationMillis: Long = 0L,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val isSpotifyConnected: Boolean = false,
+    val deviceName: String = ""
 )
 
 data class ShieldPermissionsStatus(
@@ -190,15 +197,30 @@ data class ActiveLockSnapshot(
     val focusQuoteAuthor: String = "",
     val focusQuoteTag: String = "",
     val customTheme: CustomThemeConfig = CustomThemeConfig(),
-    val batterySaverEnabled: Boolean = false
+    val batterySaverEnabled: Boolean = false,
+    val monotonicEndRealtimeMillis: Long = 0L,
+    val lockBootCount: Int = -1
 ) {
-    fun remainingMillis(nowMillis: Long = System.currentTimeMillis()): Long {
+    fun remainingMillis(
+        nowMillis: Long = System.currentTimeMillis(),
+        currentRealtimeMillis: Long = android.os.SystemClock.elapsedRealtime(),
+        currentBootCount: Int = -1
+    ): Long {
         if (!isLocked) return 0L
-        return (endEpochMillis - nowMillis).coerceAtLeast(0L)
+        val sameBoot = lockBootCount < 0 || currentBootCount < 0 || lockBootCount == currentBootCount
+        if (monotonicEndRealtimeMillis > 0L && sameBoot) {
+            return (monotonicEndRealtimeMillis - currentRealtimeMillis).coerceAtLeast(0L)
+        }
+        val maxPlausibleMillis = (plannedMinutes.coerceAtLeast(1) * 60_000L) + 60_000L
+        return (endEpochMillis - nowMillis).coerceIn(0L, maxPlausibleMillis)
     }
 
-    fun isStillActive(nowMillis: Long = System.currentTimeMillis()): Boolean {
-        return isLocked && endEpochMillis > nowMillis
+    fun isStillActive(
+        nowMillis: Long = System.currentTimeMillis(),
+        currentRealtimeMillis: Long = android.os.SystemClock.elapsedRealtime(),
+        currentBootCount: Int = -1
+    ): Boolean {
+        return isLocked && remainingMillis(nowMillis, currentRealtimeMillis, currentBootCount) > 0L
     }
 }
 

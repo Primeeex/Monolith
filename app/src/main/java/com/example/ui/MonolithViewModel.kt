@@ -1,6 +1,9 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ActiveLockSnapshot
@@ -15,10 +18,16 @@ import com.example.data.LockStateStore
 import com.example.data.MonolithDatabase
 import com.example.data.MonolithRepository
 import com.example.data.NowPlayingInfo
+import com.example.data.PhoneNumberMatcher
+import com.example.data.RepeatMode
 import com.example.data.SecurityHashUtil
 import com.example.data.SessionSummaryDialogState
 import com.example.data.ShieldPermissionsStatus
 import com.example.data.SoundscapeType
+import com.example.data.SpotifyAccountState
+import com.example.data.SpotifyApiResult
+import com.example.data.SpotifyDistractionGuardMode
+import com.example.data.SpotifySearchResults
 import com.example.data.StrictnessMode
 import com.example.data.StudyPreset
 import com.example.data.StudyQuoteLibrary
@@ -28,9 +37,11 @@ import com.example.data.StudyTask
 import com.example.data.TrustedContactEntity
 import com.example.data.WeeklyStudyAggregator
 import com.example.data.WeeklyStudySummary
+import com.example.system.AntiBypassGuard
 import com.example.system.FocusShieldController
 import com.example.system.MediaPlaybackController
 import com.example.system.RewardFeedbackPlayer
+import com.example.system.SpotifyAuthAndApiClient
 import com.example.system.StudyLockService
 import com.example.system.StudyOverlayLockService
 import com.example.system.StudyReminderScheduler
@@ -102,7 +113,11 @@ data class MonolithUiState(
     val breakRemainingMillis: Long = 0L,
     val statusBannerMessage: String? = null,
     val customTheme: CustomThemeConfig = CustomThemeConfig(),
-    val batterySaverEnabled: Boolean = false
+    val batterySaverEnabled: Boolean = false,
+    val callModeCooldownSeconds: Int = 0,
+    val spotifyState: SpotifyAccountState = SpotifyAccountState(),
+    val jukeboxPicksRemaining: Int = StudyVaultRuntimeBus.MAX_LOCKED_JUKEBOX_PICKS,
+    val jukeboxCooldownSeconds: Int = 0
 )
 
 class MonolithViewModel(application: Application) : AndroidViewModel(application) {
@@ -118,6 +133,7 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
     )
     private val shieldController = FocusShieldController(appContext)
     private val mediaController = MediaPlaybackController(appContext)
+    private val spotifyClient = SpotifyAuthAndApiClient(appContext)
 
     private val _uiState = MutableStateFlow(MonolithUiState())
     val uiState: StateFlow<MonolithUiState> = _uiState.asStateFlow()
@@ -128,17 +144,47 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
     private var clockTickerJob: Job? = null
 
     init {
+        initializeSpotifyState()
         refreshSystemStatus()
         observeRepositoryState()
         observeRuntimeBus()
         startClockTicker()
     }
 
+    private fun initializeSpotifyState() {
+        val connected = spotifyClient.isConnected()
+        val guardMode = spotifyClient.getGuardMode()
+        val pinnedIds = spotifyClient.getPinnedPlaylistIds()
+        _uiState.update { state ->
+            state.copy(
+                spotifyState = state.spotifyState.copy(
+                    isClientIdConfigured = spotifyClient.isClientIdConfigured(),
+                    configuredClientId = spotifyClient.getEffectiveClientId(),
+                    isUsingCustomClientId = spotifyClient.isUsingCustomClientId(),
+                    isConnected = connected,
+                    displayName = spotifyClient.getSavedDisplayName(),
+                    productTier = spotifyClient.getSavedProductTier(),
+                    guardMode = guardMode,
+                    pinnedPlaylistIds = pinnedIds
+                )
+            )
+        }
+        StudyVaultRuntimeBus.updateSpotifyRuntime(
+            connected = connected,
+            playlists = emptyList(),
+            guardMode = guardMode
+        )
+        if (connected) {
+            refreshSpotifyLibraryAndPlayback()
+        }
+    }
+
     private fun observeRepositoryState() {
         viewModelScope.launch {
             repository.activeLockFlow.collectLatest { snapshot ->
                 val now = System.currentTimeMillis()
-                if (snapshot.isLocked && snapshot.endEpochMillis <= now) {
+                val strictRemaining = AntiBypassGuard.remainingMillisStrict(appContext, snapshot, nowWallMillis = now)
+                if (snapshot.isLocked && strictRemaining <= 0L) {
                     finalizeActiveLock(snapshot = snapshot, endedEarly = false)
                 } else {
                     if (snapshot.isLocked) {
@@ -181,7 +227,7 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                         )
                         state.copy(
                             activeLock = snapshot,
-                            remainingMillis = snapshot.remainingMillis(now),
+                            remainingMillis = strictRemaining,
                             strictnessMode = snapshot.strictnessMode,
                             noEmergencyEnd = snapshot.noEmergencyEnd,
                             allowMusicDuringLock = snapshot.allowMusicDuringLock,
@@ -325,6 +371,11 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
             }
         }
         viewModelScope.launch {
+            StudyVaultRuntimeBus.jukeboxPicksRemaining.collectLatest { remaining ->
+                _uiState.update { it.copy(jukeboxPicksRemaining = remaining) }
+            }
+        }
+        viewModelScope.launch {
             StudyVaultRuntimeBus.pendingSessionSummary.collectLatest { summary ->
                 if (summary != null) {
                     StudyVaultRuntimeBus.clearPendingSessionSummary()
@@ -352,23 +403,47 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
                 var nextDelayMillis = 1_000L
 
                 if (current.activeLock.isLocked) {
-                    val remaining = current.activeLock.remainingMillis(now)
+                    val remaining = AntiBypassGuard.remainingMillisStrict(
+                        context = appContext,
+                        snapshot = current.activeLock,
+                        nowWallMillis = now
+                    )
+                    val cooldownSec = StudyVaultRuntimeBus.getCallModeCooldownRemainingSeconds()
+                    val jukeboxCooldown = StudyVaultRuntimeBus.getJukeboxCooldownRemainingSeconds()
                     if (remaining <= 0L) {
                         finalizeActiveLock(current.activeLock, endedEarly = false)
                     } else {
-                        _uiState.update { it.copy(remainingMillis = remaining) }
+                        _uiState.update {
+                            it.copy(
+                                remainingMillis = remaining,
+                                callModeCooldownSeconds = cooldownSec,
+                                jukeboxCooldownSeconds = jukeboxCooldown
+                            )
+                        }
                     }
+
                     val refreshMod = if (current.batterySaverEnabled) 2 else 3
                     if (tickCounter % refreshMod == 0) {
                         mediaController.refreshNowPlaying()
+                        if (spotifyClient.isConnected()) {
+                            syncSpotifyPlaybackState()
+                        }
                         _uiState.update {
                             it.copy(
                                 mediaVolumeFraction = mediaController.getVolumeFraction(),
                                 permissionsStatus = shieldController.checkPermissionsStatus()
                             )
                         }
+                    } else if (!current.batterySaverEnabled) {
+                        val np = StudyVaultRuntimeBus.nowPlaying.value
+                        if (np.isPlaying && np.durationMillis > 0L) {
+                            StudyVaultRuntimeBus.updateNowPlaying(
+                                np.copy(positionMillis = (np.positionMillis + 1_000L).coerceAtMost(np.durationMillis))
+                            )
+                        }
                     }
-                    if (current.batterySaverEnabled && remaining > 0L) {
+
+                    if (current.batterySaverEnabled && remaining > 0L && cooldownSec == 0 && jukeboxCooldown == 0) {
                         // Conserve CPU & UI redraws by updating study progress bar every 15 seconds
                         nextDelayMillis = remaining.coerceIn(1_000L, 15_000L)
                     }
@@ -654,7 +729,10 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
         if (state.activeLock.isLocked) return
 
         val now = System.currentTimeMillis()
-        val end = now + (state.selectedMinutes * 60_000L)
+        val durationMillis = state.selectedMinutes * 60_000L
+        val end = now + durationMillis
+        val monotonicEnd = SystemClock.elapsedRealtime() + durationMillis
+        val bootCount = AntiBypassGuard.currentBootCount(appContext)
         val pinHash = if (state.strictnessMode == StrictnessMode.PARTNER_PIN && partnerPin.isNotBlank()) {
             SecurityHashUtil.sha256(partnerPin)
         } else {
@@ -678,6 +756,8 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
             repository.activateLock(
                 startEpochMillis = now,
                 endEpochMillis = end,
+                monotonicEndRealtimeMillis = monotonicEnd,
+                lockBootCount = bootCount,
                 plannedMinutes = state.selectedMinutes,
                 breakMinutes = state.selectedBreakMinutes,
                 intention = state.draftIntention.trim(),
@@ -985,12 +1065,36 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
 
     fun onActivityBackgroundedWhileLocked() {
         val snapshot = _uiState.value.activeLock
-        if (!snapshot.isStillActive()) return
-        if (StudyVaultRuntimeBus.isPermittedCallActive.get()) return
+        if (AntiBypassGuard.remainingMillisStrict(appContext, snapshot) <= 0L) return
+
+        val inValidCallWindow = StudyVaultRuntimeBus.isPermittedCallActive.get() &&
+            (!StudyVaultRuntimeBus.hasCallModeGraceExpired() || AntiBypassGuard.isRealPhoneCallActive(appContext))
+        if (inValidCallWindow) return
+
+        // Re-assert full-screen overlay immediately so leaving the Activity cannot expose other apps
+        if (snapshot.overlayLockEnabled && shieldController.canDrawOverlays()) {
+            if (StudyVaultRuntimeBus.isOverlayActive.value) {
+                StudyOverlayLockService.restoreFullOverlay(appContext)
+            } else {
+                StudyOverlayLockService.start(appContext)
+            }
+        }
 
         viewModelScope.launch {
             repository.recordLeaveAttempt()
             StudyLockService.notifyReturnToStudy(appContext)
+        }
+    }
+
+    fun onMultiWindowBypassAttempt() {
+        val snapshot = _uiState.value.activeLock
+        if (AntiBypassGuard.remainingMillisStrict(appContext, snapshot) <= 0L) return
+        if (snapshot.overlayLockEnabled && shieldController.canDrawOverlays()) {
+            StudyOverlayLockService.start(appContext)
+        }
+        showTransientBanner("Split-screen is blocked while Study Vault is sealed.")
+        viewModelScope.launch {
+            repository.recordLeaveAttempt()
         }
     }
 
@@ -1019,28 +1123,496 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    // Spotify Account Bridge (OAuth 2.0 PKCE + Distraction-Free Focus Jukebox)
+    fun saveSpotifyClientId(rawClientId: String) {
+        when (val result = spotifyClient.saveCustomClientId(rawClientId)) {
+            is SpotifyApiResult.Success -> {
+                val stillConnected = spotifyClient.isConnected()
+                if (!stillConnected) {
+                    StudyVaultRuntimeBus.updateSpotifyRuntime(
+                        connected = false,
+                        playlists = emptyList(),
+                        guardMode = spotifyClient.getGuardMode()
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        spotifyState = it.spotifyState.copy(
+                            isClientIdConfigured = true,
+                            configuredClientId = result.data,
+                            isUsingCustomClientId = true,
+                            isConnected = stillConnected,
+                            playlists = if (stillConnected) it.spotifyState.playlists else emptyList(),
+                            statusMessage = "Spotify Client ID saved. Tap Connect Spotify Account to sign in."
+                        )
+                    )
+                }
+                showTransientBanner("Spotify Client ID saved.")
+            }
+
+            is SpotifyApiResult.Error -> {
+                _uiState.update {
+                    it.copy(
+                        spotifyState = it.spotifyState.copy(statusMessage = result.message)
+                    )
+                }
+                showTransientBanner(result.message)
+            }
+        }
+    }
+
+    fun clearSpotifyClientId() {
+        spotifyClient.clearCustomClientId()
+        val guardMode = spotifyClient.getGuardMode()
+        StudyVaultRuntimeBus.updateSpotifyRuntime(
+            connected = false,
+            playlists = emptyList(),
+            guardMode = guardMode
+        )
+        StudyVaultRuntimeBus.updateNowPlaying(
+            StudyVaultRuntimeBus.nowPlaying.value.copy(
+                isSpotifyConnected = false,
+                deviceName = ""
+            )
+        )
+        _uiState.update {
+            it.copy(
+                spotifyState = it.spotifyState.copy(
+                    isClientIdConfigured = spotifyClient.isClientIdConfigured(),
+                    configuredClientId = spotifyClient.getEffectiveClientId(),
+                    isUsingCustomClientId = false,
+                    isConnected = false,
+                    isAuthorizing = false,
+                    displayName = "",
+                    productTier = "",
+                    playlists = emptyList(),
+                    searchResults = SpotifySearchResults(),
+                    activeDeviceName = "",
+                    statusMessage = "Saved Spotify Client ID cleared."
+                )
+            )
+        }
+        showTransientBanner("Spotify Client ID cleared.")
+    }
+
+    fun startSpotifyAuth(): Intent? {
+        if (!spotifyClient.isClientIdConfigured()) {
+            val msg = "Paste and save your Spotify Client ID above first (tap the 2-minute setup guide if you need one)."
+            _uiState.update {
+                it.copy(spotifyState = it.spotifyState.copy(isClientIdConfigured = false, statusMessage = msg))
+            }
+            showTransientBanner(msg)
+            return null
+        }
+        val intent = spotifyClient.buildAuthorizationIntent() ?: return null
+        _uiState.update {
+            it.copy(spotifyState = it.spotifyState.copy(isAuthorizing = true, statusMessage = null))
+        }
+        return intent
+    }
+
+    fun handleSpotifyCallback(uri: Uri) {
+        if (!spotifyClient.isSpotifyCallbackUri(uri)) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(spotifyState = it.spotifyState.copy(isAuthorizing = true, statusMessage = "Finalizing Spotify connection..."))
+            }
+            when (val result = spotifyClient.handleCallbackUri(uri)) {
+                is SpotifyApiResult.Success -> {
+                    val guardMode = spotifyClient.getGuardMode()
+                    _uiState.update {
+                        it.copy(
+                            spotifyState = it.spotifyState.copy(
+                                isClientIdConfigured = true,
+                                isConnected = true,
+                                isAuthorizing = false,
+                                displayName = result.data,
+                                productTier = spotifyClient.getSavedProductTier(),
+                                guardMode = guardMode,
+                                pinnedPlaylistIds = spotifyClient.getPinnedPlaylistIds(),
+                                statusMessage = "Spotify connected as ${result.data}."
+                            )
+                        )
+                    }
+                    StudyVaultRuntimeBus.updateSpotifyRuntime(
+                        connected = true,
+                        playlists = _uiState.value.spotifyState.playlists,
+                        guardMode = guardMode
+                    )
+                    showTransientBanner("Spotify connected as ${result.data}!")
+                    refreshSpotifyLibraryAndPlayback()
+                }
+
+                is SpotifyApiResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            spotifyState = it.spotifyState.copy(
+                                isAuthorizing = false,
+                                statusMessage = result.message
+                            )
+                        )
+                    }
+                    showTransientBanner(result.message)
+                }
+            }
+        }
+    }
+
+    fun disconnectSpotify() {
+        spotifyClient.disconnect()
+        val guardMode = spotifyClient.getGuardMode()
+        StudyVaultRuntimeBus.updateSpotifyRuntime(
+            connected = false,
+            playlists = emptyList(),
+            guardMode = guardMode
+        )
+        StudyVaultRuntimeBus.updateNowPlaying(
+            StudyVaultRuntimeBus.nowPlaying.value.copy(
+                isSpotifyConnected = false,
+                deviceName = ""
+            )
+        )
+        _uiState.update {
+            it.copy(
+                spotifyState = it.spotifyState.copy(
+                    isConnected = false,
+                    isAuthorizing = false,
+                    displayName = "",
+                    productTier = "",
+                    playlists = emptyList(),
+                    searchResults = SpotifySearchResults(),
+                    activeDeviceName = "",
+                    statusMessage = "Spotify account disconnected."
+                )
+            )
+        }
+        showTransientBanner("Spotify disconnected.")
+    }
+
+    fun refreshSpotifyLibraryAndPlayback() {
+        if (!spotifyClient.isConnected()) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(spotifyState = it.spotifyState.copy(isLoadingLibrary = true))
+            }
+            when (val playlistResult = spotifyClient.fetchUserPlaylists()) {
+                is SpotifyApiResult.Success -> {
+                    val guardMode = spotifyClient.getGuardMode()
+                    StudyVaultRuntimeBus.updateSpotifyRuntime(
+                        connected = true,
+                        playlists = playlistResult.data,
+                        guardMode = guardMode
+                    )
+                    _uiState.update {
+                        it.copy(
+                            spotifyState = it.spotifyState.copy(
+                                isConnected = true,
+                                isLoadingLibrary = false,
+                                playlists = playlistResult.data,
+                                pinnedPlaylistIds = spotifyClient.getPinnedPlaylistIds(),
+                                statusMessage = null
+                            )
+                        )
+                    }
+                }
+
+                is SpotifyApiResult.Error -> {
+                    val stillConnected = spotifyClient.isConnected()
+                    StudyVaultRuntimeBus.updateSpotifyRuntime(
+                        connected = stillConnected,
+                        playlists = if (stillConnected) _uiState.value.spotifyState.playlists else emptyList(),
+                        guardMode = spotifyClient.getGuardMode()
+                    )
+                    _uiState.update {
+                        it.copy(
+                            spotifyState = it.spotifyState.copy(
+                                isConnected = stillConnected,
+                                isLoadingLibrary = false,
+                                statusMessage = playlistResult.message
+                            )
+                        )
+                    }
+                }
+            }
+            syncSpotifyPlaybackState()
+        }
+    }
+
+    private suspend fun syncSpotifyPlaybackState() {
+        if (!spotifyClient.isConnected()) return
+        when (val result = spotifyClient.fetchPlaybackState()) {
+            is SpotifyApiResult.Success -> {
+                val info = result.data
+                if (info != null) {
+                    StudyVaultRuntimeBus.updateNowPlaying(info)
+                    _uiState.update {
+                        it.copy(spotifyState = it.spotifyState.copy(activeDeviceName = info.deviceName))
+                    }
+                }
+            }
+
+            is SpotifyApiResult.Error -> {
+                if (!spotifyClient.isConnected()) {
+                    StudyVaultRuntimeBus.updateSpotifyRuntime(
+                        connected = false,
+                        playlists = emptyList(),
+                        guardMode = spotifyClient.getGuardMode()
+                    )
+                    _uiState.update {
+                        it.copy(
+                            spotifyState = it.spotifyState.copy(
+                                isConnected = false,
+                                statusMessage = result.message
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun setSpotifyGuardMode(mode: SpotifyDistractionGuardMode) {
+        spotifyClient.setGuardMode(mode)
+        _uiState.update {
+            it.copy(spotifyState = it.spotifyState.copy(guardMode = mode))
+        }
+        StudyVaultRuntimeBus.updateSpotifyRuntime(
+            connected = spotifyClient.isConnected(),
+            playlists = _uiState.value.spotifyState.playlists,
+            guardMode = mode
+        )
+    }
+
+    fun togglePinSpotifyPlaylist(playlistId: String) {
+        val updatedPinned = spotifyClient.togglePinnedPlaylist(playlistId)
+        val resorted = _uiState.value.spotifyState.playlists
+            .map { it.copy(isPinned = it.id in updatedPinned) }
+            .sortedWith(
+                compareByDescending<com.example.data.SpotifyPlaylistItem> { it.isPinned }
+                    .thenBy { it.name.lowercase() }
+            )
+        _uiState.update {
+            it.copy(
+                spotifyState = it.spotifyState.copy(
+                    playlists = resorted,
+                    pinnedPlaylistIds = updatedPinned
+                )
+            )
+        }
+        StudyVaultRuntimeBus.updateSpotifyRuntime(
+            connected = spotifyClient.isConnected(),
+            playlists = resorted,
+            guardMode = _uiState.value.spotifyState.guardMode
+        )
+    }
+
+    fun searchSpotify(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) {
+            _uiState.update {
+                it.copy(
+                    spotifyState = it.spotifyState.copy(
+                        isSearching = false,
+                        searchResults = SpotifySearchResults()
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(spotifyState = it.spotifyState.copy(isSearching = true))
+            }
+            when (val res = spotifyClient.searchTracksAndPlaylists(clean)) {
+                is SpotifyApiResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            spotifyState = it.spotifyState.copy(
+                                isSearching = false,
+                                searchResults = res.data
+                            )
+                        )
+                    }
+                }
+
+                is SpotifyApiResult.Error -> {
+                    _uiState.update {
+                        it.copy(spotifyState = it.spotifyState.copy(isSearching = false))
+                    }
+                    showTransientBanner(res.message)
+                }
+            }
+        }
+    }
+
+    fun playSpotifyUri(uri: String, label: String) {
+        val state = _uiState.value
+        if (state.activeLock.isLocked) {
+            val cooldown = StudyVaultRuntimeBus.getJukeboxCooldownRemainingSeconds()
+            if (cooldown > 0) {
+                showTransientBanner("Focus Jukebox settling (${cooldown}s cooldown).")
+                return
+            }
+            if (!StudyVaultRuntimeBus.consumeLockedJukeboxPick()) {
+                showTransientBanner("Focus Guard: 3/3 session picks used. Skip, shuffle & repeat stay open.")
+                return
+            }
+            _uiState.update {
+                it.copy(jukeboxCooldownSeconds = StudyVaultRuntimeBus.getJukeboxCooldownRemainingSeconds())
+            }
+        }
+
+        viewModelScope.launch {
+            when (val res = spotifyClient.playUri(uri)) {
+                is SpotifyApiResult.Success -> {
+                    showTransientBanner("Playing $label on Spotify")
+                    delay(380L)
+                    syncSpotifyPlaybackState()
+                }
+
+                is SpotifyApiResult.Error -> {
+                    showTransientBanner(res.message)
+                }
+            }
+        }
+    }
+
     // Music & Focus Soundscape controls
     fun toggleMusicPlayPause() {
-        mediaController.togglePlayPause()
+        val shouldPlay = !StudyVaultRuntimeBus.nowPlaying.value.isPlaying
         viewModelScope.launch {
+            if (spotifyClient.isConnected()) {
+                val res = spotifyClient.setPlayState(shouldPlay)
+                if (res is SpotifyApiResult.Success) {
+                    StudyVaultRuntimeBus.updateNowPlaying(
+                        StudyVaultRuntimeBus.nowPlaying.value.copy(isPlaying = shouldPlay)
+                    )
+                    delay(320L)
+                    syncSpotifyPlaybackState()
+                    return@launch
+                } else if (res is SpotifyApiResult.Error && !res.noActiveDevice) {
+                    showTransientBanner(res.message)
+                }
+            }
+            mediaController.togglePlayPause()
             delay(180L)
             mediaController.refreshNowPlaying()
         }
     }
 
     fun skipNextTrack() {
-        mediaController.skipNext()
         viewModelScope.launch {
+            if (spotifyClient.isConnected()) {
+                val res = spotifyClient.skipNext()
+                if (res is SpotifyApiResult.Success) {
+                    delay(350L)
+                    syncSpotifyPlaybackState()
+                    return@launch
+                }
+            }
+            mediaController.skipNext()
             delay(220L)
             mediaController.refreshNowPlaying()
         }
     }
 
     fun skipPreviousTrack() {
-        mediaController.skipPrevious()
         viewModelScope.launch {
+            if (spotifyClient.isConnected()) {
+                val res = spotifyClient.skipPrevious()
+                if (res is SpotifyApiResult.Success) {
+                    delay(350L)
+                    syncSpotifyPlaybackState()
+                    return@launch
+                }
+            }
+            mediaController.skipPrevious()
             delay(220L)
             mediaController.refreshNowPlaying()
+        }
+    }
+
+    fun seekMusicTo(positionMillis: Long) {
+        val clamped = positionMillis.coerceAtLeast(0L)
+        StudyVaultRuntimeBus.updateNowPlaying(
+            StudyVaultRuntimeBus.nowPlaying.value.copy(positionMillis = clamped)
+        )
+        viewModelScope.launch {
+            if (spotifyClient.isConnected()) {
+                val res = spotifyClient.seekTo(clamped)
+                if (res is SpotifyApiResult.Success) {
+                    delay(300L)
+                    syncSpotifyPlaybackState()
+                    return@launch
+                }
+            }
+            mediaController.seekTo(clamped)
+        }
+    }
+
+    fun seekMusicBy(deltaMillis: Long) {
+        val current = StudyVaultRuntimeBus.nowPlaying.value
+        val target = if (current.durationMillis > 0L) {
+            (current.positionMillis + deltaMillis).coerceIn(0L, current.durationMillis)
+        } else {
+            (current.positionMillis + deltaMillis).coerceAtLeast(0L)
+        }
+        seekMusicTo(target)
+    }
+
+    fun toggleMusicShuffle() {
+        val current = StudyVaultRuntimeBus.nowPlaying.value
+        val nextShuffle = !current.shuffleEnabled
+        viewModelScope.launch {
+            if (spotifyClient.isConnected()) {
+                when (val res = spotifyClient.setShuffle(nextShuffle)) {
+                    is SpotifyApiResult.Success -> {
+                        StudyVaultRuntimeBus.updateNowPlaying(current.copy(shuffleEnabled = nextShuffle))
+                        showTransientBanner(if (nextShuffle) "Spotify Shuffle ON" else "Spotify Shuffle OFF")
+                        return@launch
+                    }
+
+                    is SpotifyApiResult.Error -> {
+                        if (!res.noActiveDevice) {
+                            showTransientBanner(res.message)
+                            return@launch
+                        }
+                    }
+                }
+            }
+            val triggered = mediaController.tryTriggerSystemCustomAction("shuffle")
+            StudyVaultRuntimeBus.updateNowPlaying(current.copy(shuffleEnabled = nextShuffle))
+            if (!triggered) {
+                showTransientBanner("Connect Spotify in Shield & Calls for full shuffle sync.")
+            }
+        }
+    }
+
+    fun cycleMusicRepeat() {
+        val current = StudyVaultRuntimeBus.nowPlaying.value
+        val nextRepeat: RepeatMode = current.repeatMode.next()
+        viewModelScope.launch {
+            if (spotifyClient.isConnected()) {
+                when (val res = spotifyClient.setRepeat(nextRepeat)) {
+                    is SpotifyApiResult.Success -> {
+                        StudyVaultRuntimeBus.updateNowPlaying(current.copy(repeatMode = nextRepeat))
+                        showTransientBanner("Spotify ${nextRepeat.label}")
+                        return@launch
+                    }
+
+                    is SpotifyApiResult.Error -> {
+                        if (!res.noActiveDevice) {
+                            showTransientBanner(res.message)
+                            return@launch
+                        }
+                    }
+                }
+            }
+            val triggered = mediaController.tryTriggerSystemCustomAction("repeat")
+            StudyVaultRuntimeBus.updateNowPlaying(current.copy(repeatMode = nextRepeat))
+            if (!triggered) {
+                showTransientBanner("Connect Spotify in Shield & Calls for full repeat sync.")
+            }
         }
     }
 
@@ -1120,10 +1692,41 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
     }
 
     // Permitted Calls & VIP Contacts
-    fun dialNumberFromVault(phoneNumber: String, onBeforeLaunchDialer: () -> Unit): Boolean {
+    fun dialNumberFromVault(
+        phoneNumber: String,
+        onBeforeLaunchDialer: () -> Unit,
+        onLaunchFailed: () -> Unit = {}
+    ): Boolean {
+        val state = _uiState.value
+        val sanitized = phoneNumber.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+        if (sanitized.isBlank()) return false
+
+        val isEmergency = AntiBypassGuard.isEmergencyNumber(sanitized)
+        if (state.activeLock.isLocked) {
+            if (!state.activeLock.allowCallsDuringLock && !isEmergency) {
+                showTransientBanner("Calls are disabled for this session. Emergency 911/112 stays open.")
+                return false
+            }
+            if (state.activeLock.callAllowPolicy == CallAllowPolicy.WHITELIST_ONLY && !isEmergency) {
+                val isWhitelisted = state.trustedContacts.any { contact ->
+                    contact.bypassEnabled && PhoneNumberMatcher.matchesNumber(sanitized, contact.phoneNumber)
+                }
+                if (!isWhitelisted) {
+                    showTransientBanner("Whitelist-Only mode: only whitelisted contacts and 911/112 can be dialed.")
+                    return false
+                }
+            }
+            val cooldown = StudyVaultRuntimeBus.getCallModeCooldownRemainingSeconds()
+            if (cooldown > 0 && !isEmergency) {
+                showTransientBanner("Call Mode cooling down (${cooldown}s) after unused exit. 911/112 always open.")
+                return false
+            }
+        }
+
         onBeforeLaunchDialer()
-        val launched = shieldController.dialNumber(phoneNumber)
+        val launched = shieldController.dialNumber(sanitized)
         if (!launched) {
+            onLaunchFailed()
             showTransientBanner("No phone dialer app available on this device.")
         }
         return launched

@@ -72,7 +72,7 @@ class StudyNotificationBlockerService : NotificationListenerService() {
                     .trustedContactDao()
                     .getActiveWhitelistSnapshot()
                 StudyVaultRuntimeBus.updateWhitelistedContacts(whitelist)
-                if (snapshot.isStillActive()) {
+                if (AntiBypassGuard.remainingMillisStrict(applicationContext, snapshot) > 0L) {
                     StudyVaultRuntimeBus.setLockActive(true)
                 }
             }
@@ -190,11 +190,17 @@ class StudyNotificationBlockerService : NotificationListenerService() {
     }
 
     private fun isCallNotification(sbn: StatusBarNotification): Boolean {
-        val category = sbn.notification?.category
+        val notification = sbn.notification ?: return false
+        val category = notification.category
         val pkg = sbn.packageName
+        val isOngoingOrLive = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0 ||
+            (notification.flags and Notification.FLAG_INSISTENT) != 0 ||
+            notification.fullScreenIntent != null ||
+            !sbn.isClearable
+        if (!isOngoingOrLive) return false
         return category == Notification.CATEGORY_CALL ||
             pkg.contains("incallui", ignoreCase = true) ||
-            (pkg.contains("dialer", ignoreCase = true) && sbn.notification?.fullScreenIntent != null)
+            (pkg.contains("dialer", ignoreCase = true) && notification.fullScreenIntent != null)
     }
 
     private fun sweepActiveDistractions() {
@@ -265,8 +271,11 @@ class StudyNotificationBlockerService : NotificationListenerService() {
     }
 
     private fun pushNowPlayingFrom(controller: MediaController?) {
+        val previous = StudyVaultRuntimeBus.nowPlaying.value
         if (controller == null) {
-            StudyVaultRuntimeBus.updateNowPlaying(NowPlayingInfo())
+            if (!previous.isSpotifyConnected) {
+                StudyVaultRuntimeBus.updateNowPlaying(NowPlayingInfo())
+            }
             return
         }
         val metadata = controller.metadata
@@ -274,6 +283,9 @@ class StudyNotificationBlockerService : NotificationListenerService() {
         val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
         val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST).orEmpty()
+        val album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
+        val durationMs = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
+        val posMs = state?.position?.coerceAtLeast(0L) ?: 0L
         val sourceApp = resolveAppLabel(controller.packageName)
         val isPlaying = state?.state == PlaybackState.STATE_PLAYING ||
             state?.state == PlaybackState.STATE_BUFFERING
@@ -282,9 +294,16 @@ class StudyNotificationBlockerService : NotificationListenerService() {
             NowPlayingInfo(
                 title = title.ifBlank { "Now Playing" },
                 artist = artist.ifBlank { sourceApp },
+                album = album,
                 sourceApp = sourceApp,
                 isPlaying = isPlaying,
-                hasActiveSession = true
+                hasActiveSession = true,
+                positionMillis = if (durationMs > 0L) posMs.coerceIn(0L, durationMs) else posMs,
+                durationMillis = durationMs,
+                shuffleEnabled = previous.shuffleEnabled,
+                repeatMode = previous.repeatMode,
+                isSpotifyConnected = previous.isSpotifyConnected,
+                deviceName = previous.deviceName
             )
         )
     }

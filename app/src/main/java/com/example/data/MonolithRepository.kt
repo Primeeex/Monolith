@@ -50,7 +50,9 @@ class MonolithRepository(
         selectedSoundscape: SoundscapeType,
         ambientNoiseVolume: Float,
         previousInterruptionFilter: Int,
-        focusQuote: StudyQuote
+        focusQuote: StudyQuote,
+        monotonicEndRealtimeMillis: Long,
+        lockBootCount: Int
     ) {
         lockStateStore.saveActiveLock(
             startEpochMillis = startEpochMillis,
@@ -68,7 +70,9 @@ class MonolithRepository(
             selectedSoundscape = selectedSoundscape,
             ambientNoiseVolume = ambientNoiseVolume,
             previousInterruptionFilter = previousInterruptionFilter,
-            focusQuote = focusQuote
+            focusQuote = focusQuote,
+            monotonicEndRealtimeMillis = monotonicEndRealtimeMillis,
+            lockBootCount = lockBootCount
         )
     }
 

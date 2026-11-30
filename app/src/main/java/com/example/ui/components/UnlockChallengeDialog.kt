@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.StrictnessMode
+import com.example.system.StudyVaultRuntimeBus
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 import kotlin.random.Random
@@ -174,7 +175,9 @@ private fun FrictionMathGauntletDialog(
     var stage by remember { mutableIntStateOf(0) } // 0, 1, 2 = math; 3 = 5s hold
     var equation by remember { mutableStateOf(generateMathEquation(0)) }
     var answerInput by remember { mutableStateOf("") }
-    var cooldownSeconds by remember { mutableIntStateOf(0) }
+    var cooldownSeconds by remember {
+        mutableIntStateOf(StudyVaultRuntimeBus.getFrictionCooldownRemainingSeconds())
+    }
     var feedback by remember { mutableStateOf<String?>(null) }
     var isHolding by remember { mutableStateOf(false) }
     var holdProgress by remember { mutableFloatStateOf(0f) }
@@ -182,7 +185,7 @@ private fun FrictionMathGauntletDialog(
     LaunchedEffect(cooldownSeconds) {
         if (cooldownSeconds > 0) {
             delay(1000L)
-            cooldownSeconds -= 1
+            cooldownSeconds = StudyVaultRuntimeBus.getFrictionCooldownRemainingSeconds()
         }
     }
 
@@ -254,11 +257,12 @@ private fun FrictionMathGauntletDialog(
                                     equation = generateMathEquation(nextStage)
                                 }
                             } else {
-                                cooldownSeconds = 8
+                                val penalty = StudyVaultRuntimeBus.recordFrictionWrongAnswer()
+                                cooldownSeconds = penalty
                                 stage = 0
                                 answerInput = ""
                                 equation = generateMathEquation(0)
-                                feedback = "Wrong answer — streak reset to 1/3 (8s cooldown)."
+                                feedback = "Wrong answer — streak reset to 1/3 (${penalty}s persistent cooldown)."
                             }
                         }
                     }
@@ -363,14 +367,15 @@ private fun FrictionMathGauntletDialog(
                                 equation = generateMathEquation(nextStage)
                             }
                         } else {
-                            cooldownSeconds = 8
+                            val penalty = StudyVaultRuntimeBus.recordFrictionWrongAnswer()
+                            cooldownSeconds = penalty
                             stage = 0
                             answerInput = ""
                             equation = generateMathEquation(0)
-                            feedback = "Wrong answer — streak reset to 1/3 (8s cooldown)."
+                            feedback = "Wrong answer — streak reset to 1/3 (${penalty}s persistent cooldown)."
                         }
                     },
-                    enabled = cooldownSeconds == 0 && answerInput.isNotBlank(),
+                    enabled = cooldownSeconds == 0 && answerInput.isNotBlank() && answerInput != "-",
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
