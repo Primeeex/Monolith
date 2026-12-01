@@ -29,16 +29,20 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK & cmdline-tools
-        uses: android-actions/setup-android@v3
-
       - name: Accept Android SDK licenses & install SDK 36.1
         run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::Could not locate sdkmanager under $SDK_ROOT/cmdline-tools"
+            exit 1
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
           set +o pipefail
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          yes | sdkmanager --install "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
-          yes | sdkmanager --install "build-tools;36.1.0" || true
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          yes | "$SDKMANAGER" --install "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+          yes | "$SDKMANAGER" --install "build-tools;36.1.0" || true
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v5
