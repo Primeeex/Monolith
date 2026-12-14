@@ -1,8 +1,10 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -1063,6 +1065,8 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private var lastBackgroundGuardRealtimeMs: Long = 0L
+
     fun onActivityBackgroundedWhileLocked() {
         val snapshot = _uiState.value.activeLock
         if (AntiBypassGuard.remainingMillisStrict(appContext, snapshot) <= 0L) return
@@ -1071,14 +1075,33 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
             (!StudyVaultRuntimeBus.hasCallModeGraceExpired() || AntiBypassGuard.isRealPhoneCallActive(appContext))
         if (inValidCallWindow) return
 
-        // Re-assert full-screen overlay immediately so leaving the Activity cannot expose other apps
+        // Turning off the screen with the Power button is not an escape attempt
+        val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (powerManager != null && !powerManager.isInteractive) return
+
+        // Re-enforce DND immediately in case the user tried to disable it from Quick Settings
+        shieldController.ensureStudyDndEnforced(
+            callPolicy = snapshot.callAllowPolicy,
+            allowCalls = snapshot.allowCallsDuringLock,
+            allowMusic = snapshot.allowMusicDuringLock || snapshot.ambientNoiseEnabled
+        )
+
+        // Re-assert full-screen overlay immediately so tapping a notification or leaving the
+        // Activity cannot expose other apps or let the user quit the lock.
         if (snapshot.overlayLockEnabled && shieldController.canDrawOverlays()) {
             if (StudyVaultRuntimeBus.isOverlayActive.value) {
                 StudyOverlayLockService.restoreFullOverlay(appContext)
             } else {
                 StudyOverlayLockService.start(appContext)
             }
+            // With SYSTEM_ALERT_WINDOW granted, Android permits bringing the locked vault
+            // Activity right back to the foreground over whatever notification/app was tapped.
+            StudyOverlayLockService.bringVaultActivityToFront(appContext)
         }
+
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastBackgroundGuardRealtimeMs < 1_500L) return
+        lastBackgroundGuardRealtimeMs = nowMs
 
         viewModelScope.launch {
             repository.recordLeaveAttempt()
@@ -1110,8 +1133,6 @@ class MonolithViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openDndSettings() = shieldController.openDndSettings()
-
-    fun openNotificationListenerSettings() = shieldController.openNotificationListenerSettings()
 
     fun openOverlayPermissionSettings() = shieldController.openOverlayPermissionSettings()
 

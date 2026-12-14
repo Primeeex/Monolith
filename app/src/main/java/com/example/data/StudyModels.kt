@@ -130,7 +130,6 @@ data class NowPlayingInfo(
 
 data class ShieldPermissionsStatus(
     val hasDndAccess: Boolean = false,
-    val hasNotificationListenerAccess: Boolean = false,
     val hasOverlayPermission: Boolean = false,
     val hasPostNotificationsPermission: Boolean = true,
     val isScreenPinned: Boolean = false

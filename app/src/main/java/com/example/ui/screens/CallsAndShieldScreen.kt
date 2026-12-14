@@ -99,7 +99,6 @@ fun CallsAndShieldScreen(
     onDeleteContact: (Long) -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenDndSettings: () -> Unit,
-    onOpenNotificationListenerSettings: () -> Unit,
     onRequestPostNotifications: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -156,8 +155,8 @@ fun CallsAndShieldScreen(
                 )
 
                 PermissionDiagnosticCard(
-                    title = "Display Over Other Apps (Overlay Lock)",
-                    description = "Keeps the primary Monolith study lock screen on top of all other apps with media controls, call mode, and strictness enforcement (Ironclad, Friction Guard, Partner PIN, or Zero-Escape).",
+                    title = "Display Over Other Apps (Unbypassable Overlay)",
+                    description = "Seals an opaque full-screen lock on top of all other apps so tapping notifications, pressing Home/Recents, or switching apps cannot bypass your session.",
                     isArmed = uiState.permissionsStatus.hasOverlayPermission,
                     actionLabel = if (uiState.permissionsStatus.hasOverlayPermission) {
                         "Configured"
@@ -169,25 +168,12 @@ fun CallsAndShieldScreen(
                 )
 
                 PermissionDiagnosticCard(
-                    title = "Do Not Disturb Access",
-                    description = "Silences all distracting notifications & visual pop-ups while letting phone calls and music pass through.",
+                    title = "Do Not Disturb Access (Blocks Pop-Up Alerts)",
+                    description = "Silences all notifications and hides heads-up banners, status bar icons, and notification shade items so alerts cannot pull you out of Monolith while calls and music stay open.",
                     isArmed = uiState.permissionsStatus.hasDndAccess,
                     actionLabel = if (uiState.permissionsStatus.hasDndAccess) "Configured" else "Grant DND Access",
                     onClick = onOpenDndSettings,
                     testTag = "shield_dnd_card"
-                )
-
-                PermissionDiagnosticCard(
-                    title = "Notification Blocker & Music Bridge",
-                    description = "Automatically dismisses social/chat alerts during study locks and displays live track info for song controls.",
-                    isArmed = uiState.permissionsStatus.hasNotificationListenerAccess,
-                    actionLabel = if (uiState.permissionsStatus.hasNotificationListenerAccess) {
-                        "Configured"
-                    } else {
-                        "Enable Listener"
-                    },
-                    onClick = onOpenNotificationListenerSettings,
-                    testTag = "shield_listener_card"
                 )
 
                 if (!uiState.permissionsStatus.hasPostNotificationsPermission) {

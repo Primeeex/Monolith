@@ -10,7 +10,7 @@ import com.example.data.PhoneNumberMatcher
 /**
  * Zero-permission anti-bypass utilities:
  * 1. Monotonic timer evaluation immune to System Date & Time clock tampering.
- * 2. Real phone-call state detection via AudioManager.mode + NotificationListener signals.
+ * 2. Real phone-call state detection via AudioManager.mode.
  * 3. Call Mode grace-window & anti-spam cooldown constants.
  */
 object AntiBypassGuard {

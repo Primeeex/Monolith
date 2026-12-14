@@ -58,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.SoundscapeType
 import com.example.system.AntiBypassGuard
 import com.example.system.SpotifyAuthAndApiClient
+import com.example.system.StudyLockService
 import com.example.system.StudyOverlayLockService
 import com.example.system.StudyVaultRuntimeBus
 import com.example.ui.MainTab
@@ -204,6 +205,24 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == StudyOverlayLockService.ACTION_RETURN_TO_VAULT) {
+            val activeLock = viewModel.uiState.value.activeLock
+            if (AntiBypassGuard.remainingMillisStrict(this, activeLock) > 0L) {
+                applyWindowLockFlags(isLocked = true, keepScreenOn = activeLock.keepScreenOn)
+                if (activeLock.pinScreenEnabled) {
+                    engageScreenPinning()
+                }
+                if (activeLock.overlayLockEnabled) {
+                    if (StudyVaultRuntimeBus.isOverlayActive.value) {
+                        StudyOverlayLockService.restoreFullOverlay(this)
+                    } else {
+                        StudyOverlayLockService.start(this)
+                    }
+                }
+            }
+            return
+        }
+
         val data = intent?.data ?: return
         if (data.scheme.equals("monolith", ignoreCase = true) &&
             data.host.equals("spotify-callback", ignoreCase = true)
@@ -214,6 +233,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        StudyLockService.clearReturnAlert(this)
         val wasInPermittedCall = StudyVaultRuntimeBus.isPermittedCallActive.get()
         StudyVaultRuntimeBus.clearCallModeState()
         viewModel.refreshSystemStatus()
@@ -240,6 +260,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Fires immediately when pressing Home, Recents, or tapping a notification to jump to another app
+        viewModel.onActivityBackgroundedWhileLocked()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        val activeLock = viewModel.uiState.value.activeLock
+        if (hasFocus && AntiBypassGuard.remainingMillisStrict(this, activeLock) > 0L) {
+            applyWindowLockFlags(isLocked = true, keepScreenOn = activeLock.keepScreenOn)
+        }
+    }
+
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         if (isInMultiWindowMode) {
@@ -263,7 +297,8 @@ class MainActivity : ComponentActivity() {
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (isLocked) {
-            controller.hide(WindowInsetsCompat.Type.navigationBars())
+            // Hide both status bar (notification shade) and navigation bar while locked
+            controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
         }
@@ -513,7 +548,6 @@ private fun UnlockedTabContent(
                 onOpenOverlaySettings = viewModel::openOverlayPermissionSettings,
                 onToggleOverlayLock = viewModel::setOverlayLockEnabled,
                 onOpenDndSettings = viewModel::openDndSettings,
-                onOpenNotificationListenerSettings = viewModel::openNotificationListenerSettings,
                 onTogglePinScreen = viewModel::setPinScreenEnabled,
                 onCancelBreak = viewModel::cancelBreakTimer,
                 onConfirmStartLock = { partnerPin ->
@@ -546,7 +580,6 @@ private fun UnlockedTabContent(
                 onDeleteContact = viewModel::deleteTrustedContact,
                 onOpenOverlaySettings = viewModel::openOverlayPermissionSettings,
                 onOpenDndSettings = viewModel::openDndSettings,
-                onOpenNotificationListenerSettings = viewModel::openNotificationListenerSettings,
                 onRequestPostNotifications = onRequestPostNotifications
             )
 

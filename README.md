@@ -17,7 +17,7 @@ Want to use Monolith right away without compiling from source?
 1. Open the **[Releases](https://github.com/Primeeex/Monolith/releases)** page on GitHub and pick the **Latest** release (`v2.1.0` or `Monolith Latest`).
 2. Under **Assets**, download **`Monolith-latest.apk`** (or **`Monolith-v2.1.0.apk`**) onto your Android phone (Android 7.0 / API 24+).
 3. Tap the downloaded APK and allow **Install unknown apps** if Android prompts you.
-4. Open **Monolith**, go to the **Shield** tab, and grant **Display Over Other Apps**, **Do Not Disturb**, and **Notification Access** so the lock overlay and notification shield work at full strength.
+4. Open **Monolith**, go to the **Shield** tab, and grant **Display Over Other Apps** and **Do Not Disturb** (plus keep **Screen Pinning** enabled) so the lock overlay and notification shield work at full strength.
 
 *(SHA-256 checksums and the APK signing certificate fingerprint are published alongside every release. If Android says "package conflicts with an existing package" when updating from an older build signed with a different key, uninstall that older copy once before installing the new APK so future updates install in-place.)*
 
@@ -47,7 +47,7 @@ Want to use Monolith right away without compiling from source?
   - *(Standard media controls work with Spotify, YouTube Music, and any Android audio player with zero setup; Spotify's Web API requires Spotify Premium for remote playback, shuffle, and repeat.)*
 
 ### 3. Notification Shield & Call Bypass Whitelist Manager
-- **Do Not Disturb Enforcement & Notification Blocker**: Silences distracting alerts during study locks and summarizes caught apps when the session ends.
+- **Hardened Do Not Disturb & Anti-Escape Shield**: Suppresses incoming sounds, heads-up pop-up banners, full-screen notification takeovers, status bar icons, and notification shade items, and continuously re-seals DND and the full-screen overlay if an escape or notification tap is attempted.
 - **Dedicated Call Bypass Whitelist Screen**: Whitelist specific phone numbers (with quick-add, contact picker import, and per-contact pause/resume toggles) that can bypass the lock, plus always-open `911` / `112` emergency access.
 
 ### 4. Background Ambient Noise, Battery Saver & Custom Theme Studio
@@ -84,7 +84,7 @@ No developer build tools required — every user can configure Spotify directly 
 - **Local-First Persistence**:
   - **Room** (`MonolithDatabase`): Study session history, Focus Badges, and whitelisted VIP contacts
   - **Jetpack DataStore Preferences** (`LockStateStore`): Active lock snapshot, preferences, custom theme, Battery Saver, daily target, reminder schedule, and bonus Focus XP
-- **Android System Services**: `StudyLockService`, `StudyOverlayLockService`, `StudyNotificationBlockerService`, `StudyReminderScheduler`, `StudyReminderReceiver`, `BootCompletedReceiver`
+- **Android System Services**: `StudyLockService`, `StudyOverlayLockService`, `StudyReminderScheduler`, `StudyReminderReceiver`, `BootCompletedReceiver`
 
 ---
 
@@ -141,8 +141,7 @@ You can also trigger a versioned release manually anytime from **[Actions → Re
 | Permission | Purpose |
 | :--- | :--- |
 | `SYSTEM_ALERT_WINDOW` | Displays the primary study lock overlay on top of other apps. |
-| `ACCESS_NOTIFICATION_POLICY` | Enables Do Not Disturb during study locks while allowing selected calls & music. |
-| `BIND_NOTIFICATION_LISTENER_SERVICE` | Dismisses distracting alerts during locks and reads live track info. |
+| `ACCESS_NOTIFICATION_POLICY` | Enables Do Not Disturb and suppresses pop-up/shade notifications during study locks while allowing selected calls & music. |
 | `POST_NOTIFICATIONS` | Shows active lock status, return alerts, and gentle study reminders (runtime permission on Android 13+). |
 | `FOREGROUND_SERVICE` (`specialUse`, `mediaPlayback`) | Keeps the lock timer, overlay, and ambient soundscapes running reliably. |
 | `INTERNET`, `ACCESS_NETWORK_STATE` | Used solely when the user connects their Spotify account to communicate with Spotify's HTTPS OAuth & Web API. |

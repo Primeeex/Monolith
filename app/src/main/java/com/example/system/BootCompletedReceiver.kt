@@ -1,9 +1,13 @@
 package com.example.system
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import com.example.data.LockStateStore
 import com.example.data.MonolithDatabase
 import kotlinx.coroutines.CoroutineScope
@@ -11,8 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * Prevents bypassing an active study lock by rebooting the phone or changing system Date & Time,
- * and restores scheduled gentle study reminders after reboot or clock/timezone changes.
+ * Prevents bypassing an active study lock by rebooting the phone, swiping the task away,
+ * or changing system Date & Time, and restores scheduled gentle study reminders.
  */
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -21,7 +25,8 @@ class BootCompletedReceiver : BroadcastReceiver() {
             action == Intent.ACTION_LOCKED_BOOT_COMPLETED
         val isTimeChange = action == Intent.ACTION_TIME_CHANGED ||
             action == Intent.ACTION_TIMEZONE_CHANGED
-        if (!isBoot && !isTimeChange) {
+        val isReseal = action == ACTION_RESEAL_ACTIVE_LOCK
+        if (!isBoot && !isTimeChange && !isReseal) {
             return
         }
 
@@ -34,6 +39,33 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 val nowWall = System.currentTimeMillis()
                 val nowRealtime = SystemClock.elapsedRealtime()
                 val bootNow = AntiBypassGuard.currentBootCount(appContext)
+
+                if (isReseal && snapshot.isLocked) {
+                    val strictRemaining = AntiBypassGuard.remainingMillisStrict(
+                        context = appContext,
+                        snapshot = snapshot,
+                        nowWallMillis = nowWall,
+                        nowRealtimeMillis = nowRealtime
+                    )
+                    if (strictRemaining > 0L) {
+                        val shield = FocusShieldController(appContext)
+                        shield.ensureStudyDndEnforced(
+                            callPolicy = snapshot.callAllowPolicy,
+                            allowCalls = snapshot.allowCallsDuringLock,
+                            allowMusic = snapshot.allowMusicDuringLock || snapshot.ambientNoiseEnabled
+                        )
+                        StudyLockService.start(
+                            context = appContext,
+                            endEpochMillis = snapshot.endEpochMillis,
+                            intention = snapshot.intention
+                        )
+                        if (snapshot.overlayLockEnabled && Settings.canDrawOverlays(appContext)) {
+                            StudyOverlayLockService.start(appContext)
+                            StudyOverlayLockService.bringVaultActivityToFront(appContext)
+                        }
+                    }
+                    return@launch
+                }
 
                 if (isTimeChange && snapshot.isLocked) {
                     // System clock was modified while locked: rely on monotonic uptime clock
@@ -117,6 +149,41 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 }
             } finally {
                 pendingResult.finish()
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_RESEAL_ACTIVE_LOCK = "me.preonic.monolith.action.RESEAL_ACTIVE_LOCK"
+        private const val REQUEST_CODE_RESEAL = 4901
+
+        /**
+         * Schedules a lightweight, permission-free AlarmManager safety check 1.5s from now
+         * so swiping Monolith from Recents cannot terminate an active study lock.
+         */
+        fun scheduleLockResealAlarm(context: Context, delayMillis: Long = 1_500L) {
+            val appContext = context.applicationContext
+            val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val intent = Intent(appContext, BootCompletedReceiver::class.java).apply {
+                action = ACTION_RESEAL_ACTIVE_LOCK
+            }
+            val pending = PendingIntent.getBroadcast(
+                appContext,
+                REQUEST_CODE_RESEAL,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val triggerAt = SystemClock.elapsedRealtime() + delayMillis.coerceAtLeast(1_000L)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAt,
+                        pending
+                    )
+                } else {
+                    alarmManager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending)
+                }
             }
         }
     }

@@ -26,10 +26,12 @@ class StudyReminderReceiver : BroadcastReceiver() {
                 val snapshot = store.getSnapshot()
                 val schedule = snapshot.reminderSchedule
 
+                val isLockActive = AntiBypassGuard.remainingMillisStrict(appContext, snapshot) > 0L
+
                 when (action) {
                     StudyReminderScheduler.ACTION_SNOOZE_REMINDER -> {
                         StudyReminderScheduler.dismissReminderNotification(appContext)
-                        if (schedule.enabled && !snapshot.isStillActive()) {
+                        if (schedule.enabled && !isLockActive) {
                             StudyReminderScheduler.scheduleSnooze(appContext, delayMinutes = 60)
                         }
                     }
@@ -49,7 +51,7 @@ class StudyReminderReceiver : BroadcastReceiver() {
                         val hasStudiedToday =
                             schedule.lastSessionStartedDateKey == todayKey || hasDbSessionToday
 
-                        if (schedule.enabled && !snapshot.isStillActive() && !hasStudiedToday) {
+                        if (schedule.enabled && !isLockActive && !hasStudiedToday) {
                             val inPreferredHours = isSnooze ||
                                 StudyReminderScheduler.isWithinStudyWindow(schedule)
                             if (inPreferredHours) {

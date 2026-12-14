@@ -3,7 +3,6 @@ package com.example.system
 import android.Manifest
 import android.app.ActivityManager
 import android.app.NotificationManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -24,7 +23,6 @@ class FocusShieldController(private val context: Context) {
 
     fun checkPermissionsStatus(): ShieldPermissionsStatus {
         val hasDnd = notificationManager.isNotificationPolicyAccessGranted
-        val hasListener = isNotificationListenerEnabled()
         val hasOverlay = canDrawOverlays()
         val hasPostNotif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
@@ -38,7 +36,6 @@ class FocusShieldController(private val context: Context) {
 
         return ShieldPermissionsStatus(
             hasDndAccess = hasDnd,
-            hasNotificationListenerAccess = hasListener,
             hasOverlayPermission = hasOverlay,
             hasPostNotificationsPermission = hasPostNotif,
             isScreenPinned = isPinned
@@ -49,24 +46,10 @@ class FocusShieldController(private val context: Context) {
         return Settings.canDrawOverlays(context)
     }
 
-    fun isNotificationListenerEnabled(): Boolean {
-        val enabledListeners = Settings.Secure.getString(
-            context.contentResolver,
-            "enabled_notification_listeners"
-        ) ?: return false
-        val expectedComponent = ComponentName(
-            context,
-            StudyNotificationBlockerService::class.java
-        ).flattenToString()
-        return enabledListeners.split(":").any {
-            it.equals(expectedComponent, ignoreCase = true) ||
-                it.contains(StudyNotificationBlockerService::class.java.simpleName)
-        }
-    }
-
     /**
-     * Activates Study Do Not Disturb: suppresses visual & audible distractions
-     * while selectively permitting Calls and Media according to the user's choices.
+     * Activates Study Do Not Disturb: suppresses ALL visual & audible distractions
+     * (including heads-up peek banners, full-screen notification takeovers, status bar icons,
+     * and notification shade entries) while selectively permitting Calls and Media.
      * Returns the previous interruption filter so it can be restored upon unlock.
      */
     fun enableStudyDnd(
@@ -77,40 +60,78 @@ class FocusShieldController(private val context: Context) {
         if (!notificationManager.isNotificationPolicyAccessGranted) return -1
         return runCatching {
             val previousFilter = notificationManager.currentInterruptionFilter
-            val priorityCategories = buildPriorityCategories(
+            applyStudyDndPolicy(
                 callPolicy = callPolicy,
                 allowCalls = allowCalls,
                 allowMusic = allowMusic
             )
-            val callSenders = when (callPolicy) {
-                CallAllowPolicy.WHITELIST_ONLY -> NotificationManager.Policy.PRIORITY_SENDERS_STARRED
-                CallAllowPolicy.ALL_CALLS -> NotificationManager.Policy.PRIORITY_SENDERS_ANY
-                CallAllowPolicy.STARRED_ONLY -> NotificationManager.Policy.PRIORITY_SENDERS_STARRED
-                CallAllowPolicy.REPEAT_CALLERS -> NotificationManager.Policy.PRIORITY_SENDERS_STARRED
-            }
-
-            val suppressedVisualEffects = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                NotificationManager.Policy.SUPPRESSED_EFFECT_PEEK or
-                    NotificationManager.Policy.SUPPRESSED_EFFECT_LIGHTS or
-                    NotificationManager.Policy.SUPPRESSED_EFFECT_BADGE or
-                    NotificationManager.Policy.SUPPRESSED_EFFECT_STATUS_BAR or
-                    NotificationManager.Policy.SUPPRESSED_EFFECT_AMBIENT or
-                    NotificationManager.Policy.SUPPRESSED_EFFECT_NOTIFICATION_LIST
-            } else {
-                NotificationManager.Policy.SUPPRESSED_EFFECT_SCREEN_ON or
-                    NotificationManager.Policy.SUPPRESSED_EFFECT_SCREEN_OFF
-            }
-
-            val policy = NotificationManager.Policy(
-                priorityCategories,
-                callSenders,
-                NotificationManager.Policy.PRIORITY_SENDERS_STARRED,
-                suppressedVisualEffects
-            )
-            notificationManager.notificationPolicy = policy
-            notificationManager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
             previousFilter
         }.getOrDefault(-1)
+    }
+
+    /**
+     * Self-healing DND guard called during active study locks: if the user manually turns off
+     * Do Not Disturb via Quick Settings to expose notifications, immediately re-seal DND.
+     */
+    fun ensureStudyDndEnforced(
+        callPolicy: CallAllowPolicy,
+        allowCalls: Boolean = true,
+        allowMusic: Boolean = true
+    ): Boolean {
+        if (!notificationManager.isNotificationPolicyAccessGranted) return false
+        return runCatching {
+            if (notificationManager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL) {
+                applyStudyDndPolicy(
+                    callPolicy = callPolicy,
+                    allowCalls = allowCalls,
+                    allowMusic = allowMusic
+                )
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun applyStudyDndPolicy(
+        callPolicy: CallAllowPolicy,
+        allowCalls: Boolean,
+        allowMusic: Boolean
+    ) {
+        val priorityCategories = buildPriorityCategories(
+            callPolicy = callPolicy,
+            allowCalls = allowCalls,
+            allowMusic = allowMusic
+        )
+        val callSenders = when (callPolicy) {
+            CallAllowPolicy.WHITELIST_ONLY -> NotificationManager.Policy.PRIORITY_SENDERS_STARRED
+            CallAllowPolicy.ALL_CALLS -> NotificationManager.Policy.PRIORITY_SENDERS_ANY
+            CallAllowPolicy.STARRED_ONLY -> NotificationManager.Policy.PRIORITY_SENDERS_STARRED
+            CallAllowPolicy.REPEAT_CALLERS -> NotificationManager.Policy.PRIORITY_SENDERS_STARRED
+        }
+
+        val suppressedVisualEffects = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            NotificationManager.Policy.SUPPRESSED_EFFECT_FULL_SCREEN_INTENT or
+                NotificationManager.Policy.SUPPRESSED_EFFECT_PEEK or
+                NotificationManager.Policy.SUPPRESSED_EFFECT_LIGHTS or
+                NotificationManager.Policy.SUPPRESSED_EFFECT_BADGE or
+                NotificationManager.Policy.SUPPRESSED_EFFECT_STATUS_BAR or
+                NotificationManager.Policy.SUPPRESSED_EFFECT_AMBIENT or
+                NotificationManager.Policy.SUPPRESSED_EFFECT_NOTIFICATION_LIST
+        } else {
+            @Suppress("DEPRECATION")
+            NotificationManager.Policy.SUPPRESSED_EFFECT_SCREEN_ON or
+                NotificationManager.Policy.SUPPRESSED_EFFECT_SCREEN_OFF
+        }
+
+        val policy = NotificationManager.Policy(
+            priorityCategories,
+            callSenders,
+            NotificationManager.Policy.PRIORITY_SENDERS_STARRED,
+            suppressedVisualEffects
+        )
+        notificationManager.notificationPolicy = policy
+        notificationManager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
     }
 
     private fun buildPriorityCategories(
@@ -154,13 +175,6 @@ class FocusShieldController(private val context: Context) {
 
     fun openDndSettings() {
         val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(intent) }
-    }
-
-    fun openNotificationListenerSettings() {
-        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }

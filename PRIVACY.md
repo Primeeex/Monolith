@@ -22,8 +22,7 @@ If you choose to connect your Spotify account inside **Shield & Calls → Spotif
 
 ## 3. Android Permissions Usage
 - **Display Over Other Apps (`SYSTEM_ALERT_WINDOW`)**: Used solely to display your active study lock screen over distracting apps while a session is running.
-- **Do Not Disturb Access (`ACCESS_NOTIFICATION_POLICY`)**: Silences distracting alerts during study sessions while allowing your chosen calls and music.
-- **Notification Listener (`BIND_NOTIFICATION_LISTENER_SERVICE`)**: Dismisses distracting alerts during locks and reads currently playing media metadata for song controls. Notification content is never uploaded or persisted outside the active session summary.
+- **Do Not Disturb Access (`ACCESS_NOTIFICATION_POLICY`)**: Silences distracting alerts and suppresses pop-up banners, status bar alerts, and notification shade entries during study sessions while allowing your chosen calls and music.
 - **Post Notifications (`POST_NOTIFICATIONS`)**: Displays the active lock timer notification, return-to-study alerts, and optional gentle study reminders.
 - **Internet & Network State (`INTERNET`, `ACCESS_NETWORK_STATE`)**: Used solely for direct HTTPS requests to Spotify's API when you choose to connect Spotify.
 - **Boot Completed (`RECEIVE_BOOT_COMPLETED`)**: Restores an active study lock or scheduled study reminders after a device reboot.

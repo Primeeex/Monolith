@@ -73,10 +73,6 @@ object StudyVaultRuntimeBus {
     private val frictionCooldownEndRealtimeMillis = AtomicLong(0L)
     private val frictionWrongAttempts = AtomicInteger(0)
 
-    // Callback hook invoked when NotificationListenerService is connected to sweep existing distractions.
-    @Volatile
-    var sweepNotificationsAction: (() -> Unit)? = null
-
     fun setLockActive(active: Boolean) {
         val wasActive = _isLockActive.value
         _isLockActive.value = active
@@ -85,7 +81,6 @@ object StudyVaultRuntimeBus {
             if (!wasActive) {
                 resetJukeboxSessionBudget()
             }
-            sweepNotificationsAction?.invoke()
         } else {
             clearCallModeState()
             resetFrictionCooldown()

@@ -94,17 +94,6 @@
                 android:value="User-initiated study lock screen overlay providing media controls and emergency End Study exit" />
         </service>
 
-        <!-- Notification Listener Service for blocking distracting notifications and reading live music controls -->
-        <service
-            android:name=".system.StudyNotificationBlockerService"
-            android:exported="true"
-            android:label="@string/notification_blocker_service_label"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
-
         <!-- Boot & clock receiver to preserve active locks and scheduled study reminders -->
         <receiver
             android:name=".system.BootCompletedReceiver"

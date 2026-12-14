@@ -114,7 +114,6 @@ fun SetupScreen(
     onOpenOverlaySettings: () -> Unit,
     onToggleOverlayLock: (Boolean) -> Unit,
     onOpenDndSettings: () -> Unit,
-    onOpenNotificationListenerSettings: () -> Unit,
     onTogglePinScreen: (Boolean) -> Unit,
     onCancelBreak: () -> Unit,
     onConfirmStartLock: (String) -> Unit,
@@ -157,7 +156,6 @@ fun SetupScreen(
                 val armedCount = listOf(
                     uiState.permissionsStatus.hasOverlayPermission && uiState.overlayLockEnabled,
                     uiState.permissionsStatus.hasDndAccess,
-                    uiState.permissionsStatus.hasNotificationListenerAccess,
                     uiState.pinScreenEnabled
                 ).count { it }
 
@@ -193,7 +191,7 @@ fun SetupScreen(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "$armedCount/4 ARMED",
+                            text = "$armedCount/3 ARMED",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (armedCount >= 3) {
                                 MaterialTheme.colorScheme.secondary
@@ -492,29 +490,15 @@ fun SetupScreen(
                             .testTag("arm_dnd_chip")
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ReadinessChip(
-                        title = "Notif + Song",
-                        armed = uiState.permissionsStatus.hasNotificationListenerAccess,
-                        icon = Icons.Default.MusicNote,
-                        onClick = onOpenNotificationListenerSettings,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("arm_listener_chip")
-                    )
-                    ReadinessChip(
-                        title = "Pin Lock",
-                        armed = uiState.pinScreenEnabled,
-                        icon = Icons.Default.PushPin,
-                        onClick = { onTogglePinScreen(!uiState.pinScreenEnabled) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("toggle_pin_chip")
-                    )
-                }
+                ReadinessChip(
+                    title = "Pin Lock (Blocks Shade & Exit)",
+                    armed = uiState.pinScreenEnabled,
+                    icon = Icons.Default.PushPin,
+                    onClick = { onTogglePinScreen(!uiState.pinScreenEnabled) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("toggle_pin_chip")
+                )
             }
 
             // Background Ambient Noise Player Card (White Noise / Rain / Forest)

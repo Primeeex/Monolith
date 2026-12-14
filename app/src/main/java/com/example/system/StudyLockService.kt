@@ -32,6 +32,7 @@ class StudyLockService : Service() {
     private val soundEngine = FocusSoundEngine()
     private lateinit var lockStateStore: LockStateStore
     private lateinit var shieldController: FocusShieldController
+    private var isStoppingIntentionally = false
 
     override fun onCreate() {
         super.onCreate()
@@ -43,8 +44,10 @@ class StudyLockService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                isStoppingIntentionally = true
                 soundEngine.stop()
                 StudyVaultRuntimeBus.setLockActive(false)
+                clearReturnAlert(this)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -70,6 +73,7 @@ class StudyLockService : Service() {
             }
 
             else -> {
+                isStoppingIntentionally = false
                 val endEpoch = intent?.getLongExtra(EXTRA_END_EPOCH, 0L) ?: 0L
                 val intention = intent?.getStringExtra(EXTRA_INTENTION).orEmpty()
                 startLockForeground(endEpoch, intention)
@@ -110,8 +114,10 @@ class StudyLockService : Service() {
             while (isActive) {
                 val snapshot = lockStateStore.getSnapshot()
                 if (!snapshot.isLocked) {
+                    isStoppingIntentionally = true
                     soundEngine.stop()
                     StudyVaultRuntimeBus.setLockActive(false)
+                    clearReturnAlert(applicationContext)
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     break
@@ -131,17 +137,26 @@ class StudyLockService : Service() {
                 val remaining = AntiBypassGuard.remainingMillisStrict(applicationContext, snapshot)
                 if (remaining <= 0L) {
                     // Restore DND once the lock deadline naturally expires even if Activity is backgrounded
+                    isStoppingIntentionally = true
                     shieldController.restoreDnd(snapshot.previousInterruptionFilter)
                     soundEngine.stop()
                     StudyVaultRuntimeBus.setLockActive(false)
                     StudyOverlayLockService.stop(applicationContext)
+                    clearReturnAlert(applicationContext)
                     postSessionCompletedNotification(snapshot.plannedMinutes)
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     break
                 }
 
-                // Self-heal overlay lock if the system or user killed it while locked
+                // Continuously re-seal Do Not Disturb if manually toggled off in Quick Settings
+                shieldController.ensureStudyDndEnforced(
+                    callPolicy = snapshot.callAllowPolicy,
+                    allowCalls = snapshot.allowCallsDuringLock,
+                    allowMusic = snapshot.allowMusicDuringLock || snapshot.ambientNoiseEnabled
+                )
+
+                // Self-heal overlay lock immediately if the system or user killed it while locked
                 if (snapshot.overlayLockEnabled &&
                     Settings.canDrawOverlays(applicationContext) &&
                     !StudyVaultRuntimeBus.isOverlayActive.value
@@ -163,6 +178,7 @@ class StudyLockService : Service() {
                         } else {
                             StudyOverlayLockService.start(applicationContext)
                         }
+                        StudyOverlayLockService.bringVaultActivityToFront(applicationContext)
                     } else {
                         postReturnToStudyAlert()
                     }
@@ -184,7 +200,7 @@ class StudyLockService : Service() {
                     remaining.coerceIn(1_000L, STANDARD_UPDATE_INTERVAL_MS)
                 }
                 val updateIntervalMillis = if (StudyVaultRuntimeBus.isPermittedCallActive.get()) {
-                    baseInterval.coerceAtMost(2_000L)
+                    baseInterval.coerceAtMost(1_500L)
                 } else {
                     baseInterval
                 }
@@ -195,7 +211,10 @@ class StudyLockService : Service() {
 
     private fun postReturnToStudyAlert() {
         val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            action = StudyOverlayLockService.ACTION_RETURN_TO_VAULT
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val pending = PendingIntent.getActivity(
             this,
@@ -249,7 +268,10 @@ class StudyLockService : Service() {
         batterySaver: Boolean = false
     ): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            action = StudyOverlayLockService.ACTION_RETURN_TO_VAULT
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val pending = PendingIntent.getActivity(
             this,
@@ -271,14 +293,21 @@ class StudyLockService : Service() {
             "$remainingText remaining • $exceptionsNote$ecoSuffix"
         }
 
-        return NotificationCompat.Builder(this, CHANNEL_LOCK_STATUS)
+        val notification = NotificationCompat.Builder(this, CHANNEL_LOCK_STATUS)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle(getString(R.string.app_name) + " Vault Sealed")
             .setContentText(subtitle)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(pending)
             .build()
+        notification.flags = notification.flags or
+            Notification.FLAG_NO_CLEAR or
+            Notification.FLAG_ONGOING_EVENT
+        return notification
     }
 
     private fun ensureNotificationChannels() {
@@ -320,6 +349,9 @@ class StudyLockService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        if (isStoppingIntentionally) return
+        // Schedule immediate OS-level resurrection alarm in case the OEM kills the process
+        BootCompletedReceiver.scheduleLockResealAlarm(applicationContext, delayMillis = 1_500L)
         serviceScope.launch {
             val snapshot = lockStateStore.getSnapshot()
             if (AntiBypassGuard.remainingMillisStrict(applicationContext, snapshot) > 0L) {
@@ -330,16 +362,21 @@ class StudyLockService : Service() {
                 )
                 if (snapshot.overlayLockEnabled && Settings.canDrawOverlays(applicationContext)) {
                     StudyOverlayLockService.start(applicationContext)
+                    StudyOverlayLockService.bringVaultActivityToFront(applicationContext)
                 }
             }
         }
     }
 
     override fun onDestroy() {
+        val unexpectedDestroy = !isStoppingIntentionally && StudyVaultRuntimeBus.isLockActive.value
         super.onDestroy()
         soundEngine.stop()
         timerJob?.cancel()
         serviceScope.cancel()
+        if (unexpectedDestroy) {
+            BootCompletedReceiver.scheduleLockResealAlarm(applicationContext, delayMillis = 1_200L)
+        }
     }
 
     companion object {
@@ -360,8 +397,8 @@ class StudyLockService : Service() {
         const val EXTRA_SOUNDSCAPE_GAIN = "extra_soundscape_gain"
         const val EXTRA_BATTERY_SAVER = "extra_battery_saver"
 
-        private const val STANDARD_UPDATE_INTERVAL_MS = 5_000L
-        private const val BATTERY_SAVER_UPDATE_INTERVAL_MS = 15_000L
+        private const val STANDARD_UPDATE_INTERVAL_MS = 2_000L
+        private const val BATTERY_SAVER_UPDATE_INTERVAL_MS = 8_000L
 
         fun start(context: Context, endEpochMillis: Long, intention: String) {
             val intent = Intent(context, StudyLockService::class.java).apply {
@@ -405,6 +442,13 @@ class StudyLockService : Service() {
                 action = ACTION_RETURN_ALERT
             }
             runCatching { context.startService(intent) }
+        }
+
+        fun clearReturnAlert(context: Context) {
+            runCatching {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(NOTIFICATION_ID_RETURN)
+            }
         }
     }
 }

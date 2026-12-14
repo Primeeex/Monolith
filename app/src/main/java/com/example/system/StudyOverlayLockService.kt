@@ -5,21 +5,31 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -71,15 +81,40 @@ class StudyOverlayLockService : Service() {
     private lateinit var mediaController: MediaPlaybackController
     private lateinit var spotifyClient: SpotifyAuthAndApiClient
 
-    private var overlayView: ComposeView? = null
+    private var overlayRootView: FrameLayout? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var tickerJob: Job? = null
     private var guardAlertJob: Job? = null
     private var isEndingSession = false
+    private var isStoppingIntentionally = false
     private var callConfirmedActive = false
     private var noCallStreakSeconds = 0
+    private var lastEscapeResealRealtimeMs = 0L
+    private var lastEscapeCountRealtimeMs = 0L
+    private var escapeReceiverRegistered = false
 
     private val overlayUiState = MutableStateFlow(OverlayUiState())
+
+    private val systemEscapeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (isEndingSession || isStoppingIntentionally) return
+            val snapshot = overlayUiState.value.snapshot
+            if (AntiBypassGuard.remainingMillisStrict(applicationContext, snapshot) <= 0L) return
+
+            val inValidCallWindow = overlayUiState.value.isMinimizedForCall &&
+                (!StudyVaultRuntimeBus.hasCallModeGraceExpired() ||
+                    AntiBypassGuard.isRealPhoneCallActive(applicationContext))
+            if (inValidCallWindow) return
+
+            if (action == Intent.ACTION_SCREEN_ON ||
+                action == Intent.ACTION_USER_PRESENT ||
+                action == ACTION_CLOSE_SYSTEM_DIALOGS_LEGACY
+            ) {
+                reassertOverlayOnTop(countAsEscape = action == ACTION_CLOSE_SYSTEM_DIALOGS_LEGACY)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -89,11 +124,31 @@ class StudyOverlayLockService : Service() {
         mediaController = MediaPlaybackController(applicationContext)
         spotifyClient = SpotifyAuthAndApiClient(applicationContext)
         ensureChannel()
+        registerEscapeReceiver()
+    }
+
+    private fun registerEscapeReceiver() {
+        if (escapeReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(ACTION_CLOSE_SYSTEM_DIALOGS_LEGACY)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                systemEscapeReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            escapeReceiverRegistered = true
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                isStoppingIntentionally = true
                 teardownOverlayAndStop()
                 return START_NOT_STICKY
             }
@@ -122,6 +177,7 @@ class StudyOverlayLockService : Service() {
             }
 
             else -> {
+                isStoppingIntentionally = false
                 if (!Settings.canDrawOverlays(this)) {
                     StudyVaultRuntimeBus.setOverlayActive(false)
                     stopSelf()
@@ -156,13 +212,64 @@ class StudyOverlayLockService : Service() {
     }
 
     private fun mountOverlayIfNeeded() {
-        if (overlayView != null) {
+        val existingRoot = overlayRootView
+        if (existingRoot != null && existingRoot.isAttachedToWindow) {
             switchOverlayWindowMode(minimizedForCall = false)
+            applyImmersiveOverlayUi(existingRoot)
+            existingRoot.requestFocus()
             return
+        }
+        if (existingRoot != null) {
+            runCatching { windowManager.removeViewImmediate(existingRoot) }
+            overlayRootView = null
+            lifecycleOwner?.onDestroy()
+            lifecycleOwner = null
         }
 
         val owner = OverlayLifecycleOwner().apply { onCreate() }
         lifecycleOwner = owner
+
+        val container = object : FrameLayout(this) {
+            override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
+                if (event != null && !overlayUiState.value.isMinimizedForCall) {
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_BACK,
+                        KeyEvent.KEYCODE_APP_SWITCH,
+                        KeyEvent.KEYCODE_MENU,
+                        KeyEvent.KEYCODE_HOME,
+                        KeyEvent.KEYCODE_SEARCH -> {
+                            if (event.action == KeyEvent.ACTION_UP) {
+                                showGuardAlert("Study Vault is sealed until the timer reaches 00:00.")
+                            }
+                            return true
+                        }
+                    }
+                }
+                return super.dispatchKeyEvent(event)
+            }
+
+            override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+                super.onWindowFocusChanged(hasWindowFocus)
+                if (isEndingSession || isStoppingIntentionally) return
+                if (overlayUiState.value.isMinimizedForCall) return
+                if (hasWindowFocus) {
+                    applyImmersiveOverlayUi(this)
+                } else {
+                    // Ignore screen-off (Power button); only re-assert when the screen is awake
+                    // (notification shade pull-down, notification tap, Quick Settings, or Recents).
+                    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    if (pm == null || pm.isInteractive) {
+                        reassertOverlayOnTop(countAsEscape = true)
+                    }
+                }
+            }
+        }.apply {
+            isFocusable = true
+            isFocusableInTouchMode = true
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+        }
 
         val composeView = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
@@ -294,19 +401,91 @@ class StudyOverlayLockService : Service() {
             }
         }
 
+        container.addView(
+            composeView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
         val added = runCatching {
-            windowManager.addView(composeView, buildWindowParams(minimizedForCall = false))
+            windowManager.addView(container, buildWindowParams(minimizedForCall = false))
             true
         }.getOrDefault(false)
 
         if (added) {
-            overlayView = composeView
+            overlayRootView = container
+            applyImmersiveOverlayUi(container)
+            container.requestFocus()
             StudyVaultRuntimeBus.setOverlayActive(true)
         } else {
             owner.onDestroy()
             lifecycleOwner = null
             StudyVaultRuntimeBus.setOverlayActive(false)
             stopSelf()
+        }
+    }
+
+    private fun applyImmersiveOverlayUi(view: View) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                view.windowInsetsController?.let { controller ->
+                    controller.systemBarsBehavior =
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            view.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        }
+    }
+
+    private fun reassertOverlayOnTop(countAsEscape: Boolean) {
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastEscapeResealRealtimeMs < 350L) return
+        lastEscapeResealRealtimeMs = nowMs
+
+        serviceScope.launch {
+            val snapshot = lockStateStore.getSnapshot()
+            if (AntiBypassGuard.remainingMillisStrict(applicationContext, snapshot) <= 0L) return@launch
+            if (overlayUiState.value.isMinimizedForCall) return@launch
+
+            // Re-seal Study DND in case Quick Settings was used to disable it
+            shieldController.ensureStudyDndEnforced(
+                callPolicy = snapshot.callAllowPolicy,
+                allowCalls = snapshot.allowCallsDuringLock,
+                allowMusic = snapshot.allowMusicDuringLock || snapshot.ambientNoiseEnabled
+            )
+
+            val root = overlayRootView
+            if (root == null || !root.isAttachedToWindow) {
+                mountOverlayIfNeeded()
+            } else {
+                runCatching {
+                    windowManager.updateViewLayout(root, buildWindowParams(minimizedForCall = false))
+                    applyImmersiveOverlayUi(root)
+                    root.requestFocus()
+                }
+            }
+
+            // Pull the locked Vault Activity right back to the foreground behind the overlay
+            // so any app opened from a notification tap is immediately buried.
+            bringVaultActivityToFront(applicationContext)
+
+            if (countAsEscape && nowMs - lastEscapeCountRealtimeMs >= 4_000L) {
+                lastEscapeCountRealtimeMs = nowMs
+                lockStateStore.incrementLeaveAttempts()
+                showGuardAlert("Vault Sealed — notifications & app switching are blocked.")
+            }
         }
     }
 
@@ -336,10 +515,14 @@ class StudyOverlayLockService : Service() {
     }
 
     private fun switchOverlayWindowMode(minimizedForCall: Boolean) {
-        val view = overlayView ?: return
+        val view = overlayRootView ?: return
         overlayUiState.update { it.copy(isMinimizedForCall = minimizedForCall) }
         runCatching {
             windowManager.updateViewLayout(view, buildWindowParams(minimizedForCall))
+            if (!minimizedForCall) {
+                applyImmersiveOverlayUi(view)
+                view.requestFocus()
+            }
         }
     }
 
@@ -367,6 +550,7 @@ class StudyOverlayLockService : Service() {
             @Suppress("DEPRECATION")
             val fullFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_FULLSCREEN or
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                 if (overlayUiState.value.snapshot.keepScreenOn) {
                     WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -396,6 +580,7 @@ class StudyOverlayLockService : Service() {
             launch {
                 lockStateStore.snapshotFlow.collectLatest { snapshot ->
                     if (!snapshot.isLocked) {
+                        isStoppingIntentionally = true
                         teardownOverlayAndStop()
                         return@collectLatest
                     }
@@ -410,9 +595,10 @@ class StudyOverlayLockService : Service() {
                         )
                     }
                     if (keepScreenChanged && !overlayUiState.value.isMinimizedForCall) {
-                        overlayView?.let { view ->
+                        overlayRootView?.let { view ->
                             runCatching {
                                 windowManager.updateViewLayout(view, buildWindowParams(minimizedForCall = false))
+                                applyImmersiveOverlayUi(view)
                             }
                         }
                     }
@@ -482,7 +668,7 @@ class StudyOverlayLockService : Service() {
 
             launch {
                 StudyVaultRuntimeBus.incomingCallDetected.collectLatest { incomingCall ->
-                    if (incomingCall && overlayView != null && overlayUiState.value.snapshot.allowCallsDuringLock) {
+                    if (incomingCall && overlayRootView != null && overlayUiState.value.snapshot.allowCallsDuringLock) {
                         StudyVaultRuntimeBus.startPermittedCallGraceWindow()
                         callConfirmedActive = true
                         noCallStreakSeconds = 0
@@ -491,13 +677,14 @@ class StudyOverlayLockService : Service() {
                 }
             }
 
-            // Countdown + Anti-Bypass Call Mode Watchdog:
-            // Forces 1s monitoring whenever Call Mode is open (even in Battery Saver) so exiting
-            // the dialer without placing a real call immediately slams the overlay back down.
+            // Countdown + Anti-Bypass Watchdog:
+            // Monitors Call Mode, continuously re-enforces Study DND, and self-heals the overlay
+            // if detached or obscured while a lock is active.
             var tick = 0
             while (isActive) {
                 val snapshot = lockStateStore.getSnapshot()
                 if (!snapshot.isLocked) {
+                    isStoppingIntentionally = true
                     teardownOverlayAndStop()
                     break
                 }
@@ -505,6 +692,21 @@ class StudyOverlayLockService : Service() {
                 if (remaining <= 0L) {
                     endStudySessionFromOverlay(endedEarly = false)
                     break
+                }
+
+                // Re-enforce DND if manually disabled in Quick Settings during an active lock
+                shieldController.ensureStudyDndEnforced(
+                    callPolicy = snapshot.callAllowPolicy,
+                    allowCalls = snapshot.allowCallsDuringLock,
+                    allowMusic = snapshot.allowMusicDuringLock || snapshot.ambientNoiseEnabled
+                )
+
+                // Self-heal overlay window if detached while locked
+                val currentRoot = overlayRootView
+                if (currentRoot == null || !currentRoot.isAttachedToWindow) {
+                    mountOverlayIfNeeded()
+                } else if (!overlayUiState.value.isMinimizedForCall && tick % 2 == 0) {
+                    applyImmersiveOverlayUi(currentRoot)
                 }
 
                 var graceRemainingSec = 0
@@ -521,6 +723,7 @@ class StudyOverlayLockService : Service() {
                             StudyVaultRuntimeBus.clearCallModeState()
                             StudyVaultRuntimeBus.setIncomingCallDetected(false)
                             switchOverlayWindowMode(minimizedForCall = false)
+                            bringVaultActivityToFront(applicationContext)
                             showGuardAlert("Call ended — Study Vault auto-resealed.")
                         }
                     } else {
@@ -535,6 +738,7 @@ class StudyOverlayLockService : Service() {
                             StudyVaultRuntimeBus.applyCallModeAbuseCooldown()
                             lockStateStore.incrementLeaveAttempts()
                             switchOverlayWindowMode(minimizedForCall = false)
+                            bringVaultActivityToFront(applicationContext)
                             showGuardAlert("No active call detected — Vault auto-resealed (30s Call Mode cooldown).")
                         }
                     }
@@ -573,7 +777,7 @@ class StudyOverlayLockService : Service() {
                 tick++
                 val mustTickFast = overlayUiState.value.isMinimizedForCall || cooldownSec > 0 || jukeboxCooldownSec > 0
                 val tickDelay = if (snapshot.batterySaverEnabled && !mustTickFast) {
-                    remaining.coerceIn(1_000L, 15_000L)
+                    remaining.coerceIn(1_000L, 5_000L)
                 } else {
                     1_000L
                 }
@@ -966,12 +1170,13 @@ class StudyOverlayLockService : Service() {
     }
 
     private fun teardownOverlayAndStop() {
+        isStoppingIntentionally = true
         tickerJob?.cancel()
         tickerJob = null
-        overlayView?.let { view ->
+        overlayRootView?.let { view ->
             runCatching { windowManager.removeViewImmediate(view) }
         }
-        overlayView = null
+        overlayRootView = null
         lifecycleOwner?.onDestroy()
         lifecycleOwner = null
         StudyVaultRuntimeBus.setOverlayActive(false)
@@ -982,7 +1187,10 @@ class StudyOverlayLockService : Service() {
 
     private fun buildOverlayNotification(): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            action = ACTION_RETURN_TO_VAULT
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val pending = PendingIntent.getActivity(
             this,
@@ -991,14 +1199,21 @@ class StudyOverlayLockService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_OVERLAY)
+        val notification = NotificationCompat.Builder(this, CHANNEL_OVERLAY)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle("Monolith Lock Overlay Active")
-            .setContentText("Staying on top of other apps until your study session ends.")
+            .setContentText("Sealed on top of all apps until your study session ends.")
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(pending)
             .build()
+        notification.flags = notification.flags or
+            Notification.FLAG_NO_CLEAR or
+            Notification.FLAG_ONGOING_EVENT
+        return notification
     }
 
     private fun ensureChannel() {
@@ -1020,36 +1235,54 @@ class StudyOverlayLockService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        if (isEndingSession || isStoppingIntentionally) return
+        BootCompletedReceiver.scheduleLockResealAlarm(applicationContext, delayMillis = 1_500L)
         serviceScope.launch {
             val snapshot = lockStateStore.getSnapshot()
             if (AntiBypassGuard.remainingMillisStrict(applicationContext, snapshot) > 0L &&
                 snapshot.overlayLockEnabled &&
                 Settings.canDrawOverlays(applicationContext)
             ) {
+                StudyLockService.start(
+                    context = applicationContext,
+                    endEpochMillis = snapshot.endEpochMillis,
+                    intention = snapshot.intention
+                )
                 start(applicationContext)
+                bringVaultActivityToFront(applicationContext)
             }
         }
     }
 
     override fun onDestroy() {
+        val unexpectedDestroy = !isEndingSession && !isStoppingIntentionally && StudyVaultRuntimeBus.isLockActive.value
         super.onDestroy()
+        if (escapeReceiverRegistered) {
+            runCatching { unregisterReceiver(systemEscapeReceiver) }
+            escapeReceiverRegistered = false
+        }
         guardAlertJob?.cancel()
-        overlayView?.let { runCatching { windowManager.removeViewImmediate(it) } }
-        overlayView = null
+        overlayRootView?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        overlayRootView = null
         lifecycleOwner?.onDestroy()
         lifecycleOwner = null
         StudyVaultRuntimeBus.setOverlayActive(false)
         serviceScope.cancel()
+        if (unexpectedDestroy) {
+            BootCompletedReceiver.scheduleLockResealAlarm(applicationContext, delayMillis = 1_200L)
+        }
     }
 
     companion object {
         private const val CHANNEL_OVERLAY = "monolith_overlay_lock"
         private const val NOTIFICATION_ID_OVERLAY = 4201
+        private const val ACTION_CLOSE_SYSTEM_DIALOGS_LEGACY = "android.intent.action.CLOSE_SYSTEM_DIALOGS"
 
         const val ACTION_START = "me.preonic.monolith.action.OVERLAY_START"
         const val ACTION_STOP = "me.preonic.monolith.action.OVERLAY_STOP"
         const val ACTION_MINIMIZE_FOR_CALL = "me.preonic.monolith.action.OVERLAY_MINIMIZE_FOR_CALL"
         const val ACTION_RESTORE_FULL = "me.preonic.monolith.action.OVERLAY_RESTORE_FULL"
+        const val ACTION_RETURN_TO_VAULT = "me.preonic.monolith.action.RETURN_TO_VAULT"
 
         fun start(context: Context) {
             if (!Settings.canDrawOverlays(context)) return
@@ -1086,6 +1319,16 @@ class StudyOverlayLockService : Service() {
                 action = ACTION_RESTORE_FULL
             }
             runCatching { context.startService(intent) }
+        }
+
+        fun bringVaultActivityToFront(context: Context) {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                action = ACTION_RETURN_TO_VAULT
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            runCatching { context.startActivity(intent) }
         }
     }
 }
