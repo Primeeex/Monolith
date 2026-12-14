@@ -6,8 +6,8 @@ Thank you for your interest in contributing to **Monolith**! Every bug report, f
 
 ## Ways to Contribute
 
-- **Report bugs** using the [Bug Report](.github/ISSUE_TEMPLATE/bug_report.yml) issue template.
-- **Suggest features or focus ideas** using the [Feature Request](.github/ISSUE_TEMPLATE/feature_request.yml) template.
+- **Report bugs** using the [Bug Report](https://github.com/Primeeex/Monolith/issues/new?template=bug_report.yml) issue template.
+- **Suggest features or focus ideas** using the [Feature Request](https://github.com/Primeeex/Monolith/issues/new?template=feature_request.yml) template.
 - **Submit pull requests** for bug fixes, accessibility improvements, translations, or new features.
 - **Improve documentation** in `README.md` or inline KDoc comments.
 
@@ -22,10 +22,10 @@ Thank you for your interest in contributing to **Monolith**! Every bug report, f
 - **Gradle 9.3.1** (defined in `gradle/wrapper/gradle-wrapper.properties`)
 
 ### Running Locally
-1. Fork the repository and clone your fork:
+1. Fork [Primeeex/Monolith](https://github.com/Primeeex/Monolith) and clone the repository:
    ```bash
-   git clone https://github.com/<your-username>/monolith.git
-   cd monolith
+   git clone https://github.com/Primeeex/Monolith.git
+   cd Monolith
    ```
 2. Generate the local debug keystore if it does not already exist:
    ```bash
@@ -62,6 +62,6 @@ Thank you for your interest in contributing to **Monolith**! Every bug report, f
 1. Create a focused feature branch from `main` (e.g. `feat/study-widget` or `fix/overlay-insets`).
 2. Keep commits clear and concise (Conventional Commits such as `feat:`, `fix:`, `docs:`, `refactor:` are appreciated).
 3. Ensure `:app:assembleDebug` and `:app:testDebugUnitTest` pass cleanly.
-4. Open a Pull Request filling out the PR template and describing the change and how you tested it.
+4. Open a [Pull Request](https://github.com/Primeeex/Monolith/pulls) filling out the PR template and describing the change and how you tested it.
 
 By contributing, you agree that your contributions will be licensed under the project's [MIT License](LICENSE).

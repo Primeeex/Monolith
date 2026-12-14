@@ -21,7 +21,7 @@ Monolith is designed as a **local-first** Android application:
 If you discover a security or privacy vulnerability (for example, an unintended bypass of lock protections, unsafe intent handling, or sensitive data exposure):
 
 1. **Please do not open a public GitHub issue** with exploit details.
-2. Use GitHub's **Private Vulnerability Reporting** ("Security" tab → "Report a vulnerability") on this repository, or contact the repository maintainer directly.
+2. Use GitHub's **[Private Vulnerability Reporting](https://github.com/Primeeex/Monolith/security/advisories/new)** ("Security" tab → "Report a vulnerability") on [github.com/Primeeex/Monolith](https://github.com/Primeeex/Monolith), or contact the repository maintainer directly.
 3. Include steps to reproduce, affected Android version/device model, and any suggested mitigation.
 
 We aim to acknowledge reports within 72 hours and provide a fix or mitigation plan as quickly as possible.

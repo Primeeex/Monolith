@@ -1046,10 +1046,10 @@ class StudyOverlayLockService : Service() {
         private const val CHANNEL_OVERLAY = "monolith_overlay_lock"
         private const val NOTIFICATION_ID_OVERLAY = 4201
 
-        const val ACTION_START = "com.example.action.OVERLAY_START"
-        const val ACTION_STOP = "com.example.action.OVERLAY_STOP"
-        const val ACTION_MINIMIZE_FOR_CALL = "com.example.action.OVERLAY_MINIMIZE_FOR_CALL"
-        const val ACTION_RESTORE_FULL = "com.example.action.OVERLAY_RESTORE_FULL"
+        const val ACTION_START = "me.preonic.monolith.action.OVERLAY_START"
+        const val ACTION_STOP = "me.preonic.monolith.action.OVERLAY_STOP"
+        const val ACTION_MINIMIZE_FOR_CALL = "me.preonic.monolith.action.OVERLAY_MINIMIZE_FOR_CALL"
+        const val ACTION_RESTORE_FULL = "me.preonic.monolith.action.OVERLAY_RESTORE_FULL"
 
         fun start(context: Context) {
             if (!Settings.canDrawOverlays(context)) return

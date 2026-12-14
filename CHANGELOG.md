@@ -37,3 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Gentle Study Reminders**: Play-compliant scheduled reminders during preferred study hours and active days that only notify if no study session has been started yet that day, with quick **Start Studying** and **Snooze 1h** actions.
 - **Focus Momentum & Dopamine Conditioning Engine**: Focus XP, 8 **Scholar Ranks**, daily streak flame & XP multipliers, live Vault **Flow Momentum Stages**, `+25 XP` task micro-wins, 8 unlockable **Mastery Relics**, celebratory confetti, haptics, harmonic chimes, and interactive **Mystery Focus Sparks**.
 - **Open-Source Release Automation**: MIT License, GitHub Actions CI & Release workflows, issue/PR templates, and contributor documentation.
+
+[Unreleased]: https://github.com/Primeeex/Monolith/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/Primeeex/Monolith/releases/tag/v2.1.0
+[2.0.0]: https://github.com/Primeeex/Monolith/releases/tag/v2.0.0
+[1.0.0]: https://github.com/Primeeex/Monolith/releases/tag/v1.0.0

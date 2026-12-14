@@ -185,6 +185,8 @@ jobs:
           - If Android shows *"App not installed as package conflicts with an existing package"*, the older copy currently on your phone was signed with a different key. Uninstall that older copy once, then install \`${APK_FILE}\` — all future updates signed with the same key will update in-place automatically.
 
           ### Build Details
+          - **Package ID:** \`me.preonic.monolith\`
+          - **Repository:** https://github.com/Primeeex/Monolith
           - **Commit:** \`${SHORT_SHA}\`
           - **Signing:** ${SIGNING_NOTE}
           - **Cert SHA-256:** \`${CERT_SHA256}\`

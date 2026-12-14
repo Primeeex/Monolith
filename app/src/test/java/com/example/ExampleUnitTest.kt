@@ -15,6 +15,11 @@ import org.junit.Test
 class ExampleUnitTest {
 
     @Test
+    fun `application id matches custom package name`() {
+        assertEquals("me.preonic.monolith", BuildConfig.APPLICATION_ID)
+    }
+
+    @Test
     fun `repeat mode cycles cleanly and parses spotify api values`() {
         assertEquals(RepeatMode.CONTEXT, RepeatMode.OFF.next())
         assertEquals(RepeatMode.TRACK, RepeatMode.CONTEXT.next())

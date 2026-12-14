@@ -4,8 +4,9 @@
 [![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B%20(API%2024%2B)-38C69A.svg)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose%20M3-6EA8FE.svg)](https://kotlinlang.org)
 [![Version](https://img.shields.io/badge/Version-2.1.0-informational.svg)](CHANGELOG.md)
+[![GitHub](https://img.shields.io/badge/GitHub-Primeeex%2FMonolith-181717.svg?logo=github)](https://github.com/Primeeex/Monolith)
 
-**Monolith** is an open-source, local-first Android application built with Kotlin and Jetpack Compose that locks away phone distractions during study sessions while keeping **music controls (plus distraction-free Spotify integration)**, **whitelisted phone calls**, and **ambient focus soundscapes** accessible. Designed around an **Obsidian Sanctuary** dark theme and neuroscience-backed habit reinforcement, Monolith helps train your brain to look forward to deep study sessions.
+**Monolith** (`me.preonic.monolith`) is an open-source, local-first Android application built with Kotlin and Jetpack Compose that locks away phone distractions during study sessions while keeping **music controls (plus distraction-free Spotify integration)**, **whitelisted phone calls**, and **ambient focus soundscapes** accessible. Designed around an **Obsidian Sanctuary** dark theme and neuroscience-backed habit reinforcement, Monolith helps train your brain to look forward to deep study sessions.
 
 ---
 
@@ -13,7 +14,7 @@
 
 Want to use Monolith right away without compiling from source?
 
-1. Open the **[Releases](../../releases)** page on GitHub and pick the **Latest** release (`v2.1.0` or `Monolith Latest`).
+1. Open the **[Releases](https://github.com/Primeeex/Monolith/releases)** page on GitHub and pick the **Latest** release (`v2.1.0` or `Monolith Latest`).
 2. Under **Assets**, download **`Monolith-latest.apk`** (or **`Monolith-v2.1.0.apk`**) onto your Android phone (Android 7.0 / API 24+).
 3. Tap the downloaded APK and allow **Install unknown apps** if Android prompts you.
 4. Open **Monolith**, go to the **Shield** tab, and grant **Display Over Other Apps**, **Do Not Disturb**, and **Notification Access** so the lock overlay and notification shield work at full strength.
@@ -131,7 +132,7 @@ For Google Play Store bundles (`.aab`) or production-signed APKs, go to **GitHub
 git tag -a v2.1.0 -m "Release v2.1.0"
 git push origin v2.1.0
 ```
-You can also trigger a versioned release manually anytime from **Actions → Release Android App → Run workflow**.
+You can also trigger a versioned release manually anytime from **[Actions → Release Android App](https://github.com/Primeeex/Monolith/actions/workflows/release.yml) → Run workflow**.
 
 ---
 

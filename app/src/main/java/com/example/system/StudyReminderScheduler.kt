@@ -25,8 +25,8 @@ object StudyReminderScheduler {
     const val CHANNEL_GENTLE_REMINDER = "monolith_gentle_reminders"
     const val NOTIFICATION_ID_REMINDER = 4301
 
-    const val ACTION_STUDY_REMINDER = "com.example.action.STUDY_REMINDER"
-    const val ACTION_SNOOZE_REMINDER = "com.example.action.SNOOZE_REMINDER"
+    const val ACTION_STUDY_REMINDER = "me.preonic.monolith.action.STUDY_REMINDER"
+    const val ACTION_SNOOZE_REMINDER = "me.preonic.monolith.action.SNOOZE_REMINDER"
     const val EXTRA_IS_SNOOZE = "extra_is_snooze"
 
     private const val REQUEST_CODE_REMINDER = 4201

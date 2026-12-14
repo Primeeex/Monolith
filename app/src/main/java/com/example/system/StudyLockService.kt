@@ -349,10 +349,10 @@ class StudyLockService : Service() {
         private const val NOTIFICATION_ID_RETURN = 4102
         private const val NOTIFICATION_ID_COMPLETE = 4103
 
-        const val ACTION_START = "com.example.action.LOCK_START"
-        const val ACTION_STOP = "com.example.action.LOCK_STOP"
-        const val ACTION_SOUNDSCAPE = "com.example.action.SOUNDSCAPE"
-        const val ACTION_RETURN_ALERT = "com.example.action.RETURN_ALERT"
+        const val ACTION_START = "me.preonic.monolith.action.LOCK_START"
+        const val ACTION_STOP = "me.preonic.monolith.action.LOCK_STOP"
+        const val ACTION_SOUNDSCAPE = "me.preonic.monolith.action.SOUNDSCAPE"
+        const val ACTION_RETURN_ALERT = "me.preonic.monolith.action.RETURN_ALERT"
 
         const val EXTRA_END_EPOCH = "extra_end_epoch"
         const val EXTRA_INTENTION = "extra_intention"

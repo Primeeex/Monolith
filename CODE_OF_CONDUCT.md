@@ -51,7 +51,7 @@ an individual is officially representing the community in public spaces.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the project maintainers via GitHub Issues or direct repository
+reported to the project maintainers via [GitHub Issues](https://github.com/Primeeex/Monolith/issues) or direct repository
 contact. All complaints will be reviewed and investigated promptly and fairly.
 
 ## Attribution

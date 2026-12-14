@@ -2,7 +2,7 @@
 
 *Last updated: November 30, 2026*
 
-**Monolith** (`com.aistudio.monolith.k7vqxw`) is a local-first Android study lock application. Your privacy is fundamental to how the app is built.
+**Monolith** (`me.preonic.monolith`) is a local-first Android study lock application. Your privacy is fundamental to how the app is built.
 
 ## 1. Data Collected & Stored Locally
 Monolith stores the following information **strictly on your device** using Android Room and Jetpack DataStore:
@@ -32,4 +32,4 @@ If you choose to connect your Spotify account inside **Shield & Calls → Spotif
 You can disconnect Spotify or clear your Client ID at any time in **Shield & Calls → Spotify Focus Bridge**, remove whitelisted numbers in the **Call Bypass Whitelist Manager**, or clear all local app data via Android **Settings → Apps → Monolith → Storage → Clear Data** (or by uninstalling the app).
 
 ## 5. Contact
-For privacy questions or requests, please open a discussion or private security report on the Monolith GitHub repository.
+For privacy questions or requests, please open an issue or private security report on the [Monolith GitHub repository](https://github.com/Primeeex/Monolith).
